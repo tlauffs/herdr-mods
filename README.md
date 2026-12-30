@@ -1,0 +1,21 @@
+# herdr-mods
+
+Mods for the [Herdr](https://herdr.dev) desktop app, published to the
+[Herdr gallery](https://herdr.dev/gallery/?type=mods). One repo can hold
+several; each mod is one folder, laid out like `~/.config/herdr-app` itself:
+`mods/<name>/` with the mod's files, a `RECIPE.md` brief another agent can
+build from, a `preview.png`, and a `keys.json` snippet where the mod wants a
+key of its own.
+
+| Mod | What it does |
+| --- | --- |
+| [`wt`](wt/) | Worktree hub — keyboard access to a repo's git worktrees: list, open, new, remove, prune. |
+
+To install one, read its `RECIPE.md` and every file first, copy
+`mods/<name>/` into `~/.config/herdr-app/mods/`, merge the `keys.json`
+snippet into yours (ask before replacing a key you already use), and leave
+the recipe and preview out. `herdr-app check mods/<name>` verifies it. Mods
+aren't reviewed by Herdr — your agent reads every file before it adds one.
+
+Repo topic: `herdr-mod`. Each mod shows up at
+`herdr.dev/mods/<owner>/<repo>--<folder>` within the hour of pushing.
