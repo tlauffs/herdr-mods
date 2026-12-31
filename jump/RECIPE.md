@@ -113,8 +113,11 @@ agents sidebar).
 
 ## How it behaves
 
-The picker has two modes, **Spaces** and **Agents**, and always opens in
-Spaces mode. `Tab` (with no Ctrl/Alt/Super modifier; Shift allowed) toggles
+The picker has two modes, **Spaces** and **Agents**, and opens in Spaces
+mode by default (passing overlay prop `mode: "agents"`, for example
+`openOverlay({ mod: "jump", kind: "popup", props: { mode: "agents" } })`, opens
+it straight into Agents view). `Tab` (with no Ctrl/Alt/Super modifier; Shift
+allowed) toggles
 between them, as does clicking either switch segment. Switching keeps focus
 in the prompt and keeps any typed query (filtering the new mode's items),
 selects the top row in Agents mode and the active destination in Spaces
@@ -155,6 +158,8 @@ Sections in order (all optional sections hidden when empty):
      space's tabs/agents without jumping. Clicking anywhere else on a space
      row jumps.
    - There are **no action/create rows** anywhere in browse or search.
+
+![Jump Agents](preview-agents.png)
 
 ### Agents mode
 
@@ -333,7 +338,8 @@ Sections in order (all optional sections hidden when empty):
     }
     ```
 
-    `RECIPE.md` and `preview.png` stay out of `~/.config/herdr-app` on install.
+    `RECIPE.md`, `preview.png` (Spaces hero) and `preview-agents.png`
+    (Agents hero) stay out of `~/.config/herdr-app` on install.
 
 - **Imports**: `View`, `div`, `svg` from `gpui-kit`; `v_flex`, `h_flex`,
   `InputState`, `Input`, `ScrollHandle` from `gpui-base`; `spaces`, `panes`,
