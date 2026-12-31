@@ -236,6 +236,7 @@ export default class Jump extends View {
     this.pins = [];
     this.recents = [];
     this.toggled = new Map();
+    this.foldedSpaces = new Set();
     this.repos = new Map();
     this.repoReady = false;
     this.repoLoading = false;
@@ -424,6 +425,10 @@ export default class Jump extends View {
   isExpanded(group) {
     if (this.toggled.has(group.key)) return this.toggled.get(group.key);
     return true;
+  }
+
+  isSpaceExpanded(s) {
+    return !this.foldedSpaces.has(s.id);
   }
 
   destMap() {
@@ -670,11 +675,14 @@ export default class Jump extends View {
         const d = destMap.get(`space:${s.id}`);
         if (!d) return;
         const role = !d.grouped ? "space" : d.main ? "main" : "worktree";
+        const hasKids = (tabsBySpace.get(s.id) ?? []).length > 0;
+        const expanded = this.isSpaceExpanded(s);
         spaceRows.push(destRow(d, {
           depth, prefix, pinSlot: null, badge: role, role, tree: true,
+          hasKids, folded: hasKids && !expanded,
           sub: depth === 0 ? d.sub : (s.machine ? s.machine : ""),
         }));
-        addTabs(s, depth + 1, depth === 0 ? "" : base + (last ? "   " : "│  "));
+        if (expanded) addTabs(s, depth + 1, depth === 0 ? "" : base + (last ? "   " : "│  "));
       };
       for (const g of data.groups) {
         if (g.spaces.length > 1) {
@@ -795,12 +803,7 @@ export default class Jump extends View {
   activateRow(row, cx) {
     if (!row) return;
     if (row.rowType === "repo") {
-      const expanded = this.isExpanded(row.g);
-      this.toggled.set(row.g.key, !expanded);
-      this.pendingSelectKey = row.key;
-      this.input.focus();
-      this.note = "";
-      cx.notify();
+      this.setGroupExpanded(row.g, !this.isExpanded(row.g), cx);
       return;
     }
     if (row.rowType === "action") {
@@ -808,6 +811,42 @@ export default class Jump extends View {
       return;
     }
     if (row.rowType === "dest") this.jump(row.dest, cx);
+  }
+
+  setGroupExpanded(g, expanded, cx) {
+    this.toggled.set(g.key, expanded);
+    this.pendingSelectKey = `repo:${g.key}`;
+    this.reveal = true;
+    this.note = "";
+    this.input.focus();
+    cx.notify();
+  }
+
+  setSpaceExpanded(s, expanded, cx) {
+    if (expanded) this.foldedSpaces.delete(s.id);
+    else this.foldedSpaces.add(s.id);
+    this.pendingSelectKey = `space:${s.id}`;
+    this.reveal = true;
+    this.note = "";
+    this.input.focus();
+    cx.notify();
+  }
+
+  toggleSpaceFold(s, cx) {
+    this.setSpaceExpanded(s, !this.isSpaceExpanded(s), cx);
+  }
+
+  setSelectedExpanded(expanded, cx) {
+    const m = this.model();
+    const row = m.selected;
+    if (!row) return;
+    if (row.rowType === "repo") {
+      if (this.isExpanded(row.g) !== expanded) this.setGroupExpanded(row.g, expanded, cx);
+      return;
+    }
+    if (row.rowType === "dest" && row.dest.kind === "space" && row.tree) {
+      if (this.isSpaceExpanded(row.dest.s) !== expanded) this.setSpaceExpanded(row.dest.s, expanded, cx);
+    }
   }
 
   performAction(action, cx) {
@@ -896,6 +935,8 @@ export default class Jump extends View {
     }
     if (k === "down") { this.move(1, cx); cx.stop_propagation(); return; }
     if (k === "up") { this.move(-1, cx); cx.stop_propagation(); return; }
+    if (!this.query && k === "left") { this.setSelectedExpanded(false, cx); cx.stop_propagation(); return; }
+    if (!this.query && k === "right") { this.setSelectedExpanded(true, cx); cx.stop_propagation(); return; }
     if (k === "escape") { cx.stop_propagation(); this.close(); return; }
   }
 
@@ -1010,6 +1051,13 @@ export default class Jump extends View {
       .when(Boolean(row.prefix), (el) => el.child(
         div().flex_none().whitespace_nowrap().font_family(settings().font_family ?? "JetBrains Mono")
           .text_size(11).text_color(t.dim).child(row.prefix.replace(/ /g, "\u00a0"))
+      ))
+      .when(row.tree, (el) => el.child(
+        h_flex().w(12).flex_none().justify_center().text_color(t.muted)
+          .when(row.hasKids, (inner) => inner.cursor_pointer().hover((s) => s.text_color(t.foreground))
+            .on_mouse_down("left", (_e, cx2) => cx2.stop_propagation())
+            .on_click((_e, cx2) => { cx2.stop_propagation(); this.toggleSpaceFold(d.s, cx2); })
+            .child(svg(`mods/workspace-chrome/chevron-${row.folded ? "right" : "down"}.svg`).size(10).flex_none()))
       ))
       .child(lead)
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).when(d.active || selected, (el) => el.font_semibold()).child(d.label))
@@ -1225,6 +1273,7 @@ export default class Jump extends View {
       : h_flex().flex_none().h(FOOT_H).px(12).gap(14).items_center().border_t_1().border_color(t.border).text_size(11)
         .child(hint(t, "↑↓", "move"))
         .child(hint(t, "↵", "jump"))
+        .when(!m.query, (el) => el.child(hint(t, "←→", "fold")))
         .child(hint(t, "^p", "pin"))
         .when(!m.query && m.pinned > 0, (el) => el.child(hint(t, "1–9", "pinned")))
         .child(hint(t, "^d", "close tab"))

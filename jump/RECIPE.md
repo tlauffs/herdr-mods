@@ -26,10 +26,11 @@ popover background, 1 px border and theme text.
   bottom edge. Rows are 30 px, section headers 26 px, selected row
   background with an accent left border (2 px), no selection bar on
   headers. Browse renders Spaces as a tree with monospace connectors,
-  repo/space/terminal icons and role badges.
-- **Footer**, 34 px under the left column only: `↑↓ move · ↵ jump · ^p pin ·
-  ^d close tab · esc close`, plus `1–9 pinned` when pins exist and the
-  prompt is empty. Feedback notes replace the hints briefly: `Pinned · 1`,
+  repo/space/terminal icons and role badges. Repo group rows and space rows
+  (when they have tabs) fold their children.
+- **Footer**, 34 px under the left column only: `↑↓ move · ↵ jump · ←→ fold ·
+  ^p pin · ^d close tab · esc close` (`←→ fold` only when the prompt is
+  empty), plus `1–9 pinned` when pins exist and the prompt is empty. Feedback notes replace the hints briefly: `Pinned · 1`,
   `Unpinned`, `Closed tab`, pin errors, store write errors.
 
 Browse (empty prompt) has these sections in order:
@@ -47,16 +48,23 @@ Browse (empty prompt) has these sections in order:
    (terminal icon, tab label, active dot/status), including tabs that hold
    agents; agents nest under their tab with status glyph, label and program
    when it differs from the label. Monospace tree connectors (├─ / └─ / │)
-   and indentation show the hierarchy.
+   and indentation show the hierarchy. Every space row that has tabs also
+   shows a chevron between the connector and the icon (all tree rows reserve
+   the 12 px slot so icons align). Clicking a space chevron folds/unfolds
+   just that space's tabs/agents without jumping; clicking elsewhere on a
+   space row still jumps. `←` collapses and `→` expands the selected repo
+   or space row (browse mode, empty prompt only). Fold state is
+   view-instance state (`toggled` map for repos, `foldedSpaces` set for
+   spaces) and resets on close.
 4. **Actions** — `New tab` (active space), `New space` (this computer), and
    `New space on <machine>` for each connected, non-temporary machine.
 
 Typing switches to a flat search list: every destination (all spaces, tabs
 and agents) and action scored against the query, sorted best-first, with no
 section headers or grouping. Arrow keys wrap across all selectable rows,
-including nested tabs and agents. `Enter` on a repo row toggles it; on an
-action runs it; on a destination jumps and closes. Clicking a row does the
-same.
+including nested tabs and agents. `Enter` on a repo row toggles its fold; on an
+action runs it; on a space/tab/agent destination jumps and closes. Clicking
+a row does the same (except a space row's chevron, which only folds).
 
 ## How it behaves
 
@@ -187,17 +195,22 @@ same.
   conflicts) and then close and issue the app command.
 - Selection is keyed, not indexed. Async `loadStore`, repo and machine
   reads can re-order rows; `pendingSelectKey` holds an explicit target
-  through a mutation (pin toggle, repo fold), while `selKey` holds the
+  through a mutation (pin toggle, repo/space fold), while `selKey` holds the
   user's row across data refreshes. Row keys must be unique across every
   visible section: the same destination appears in Pinned/Recent and the
   Spaces tree, so shortcut rows use `pin:`/`recent:` prefixes (pins show
   their slot there only; tree rows pass `pinSlot: null`). Reusing the bare
   destination key makes `findIndex` resolve to the first duplicate and Down
   bounces between rows after wrapping past the bottom.
-- Repo groups default to unfolded (`isExpanded` returns true unless the user
-  explicitly toggled that group this session) and count all members
-  (`g.spaces.length`); pins/recents are shortcuts and never hide rows from
-  the Spaces tree. Tree rows carry `prefix`/`badge`/`sub` display metadata,
+- Repo groups and spaces default to unfolded (`isExpanded` returns true
+  unless toggled; `isSpaceExpanded` is `!foldedSpaces.has(s.id)`). Repo
+  groups count all members (`g.spaces.length`); pins/recents are shortcuts
+  and never hide rows from the Spaces tree. `setGroupExpanded` and
+  `setSpaceExpanded` set `pendingSelectKey` to the group's or space's own
+  row key and `reveal = true` so folding keeps focus on the parent row
+  rather than a vanished child. `←`/`→` are handled in `key()` only when
+  `this.query` is empty, so they never steal cursor movement in a filter.
+  Tree rows carry `hasKids`/`folded` plus `prefix`/`badge`/`sub` display metadata,
   while search/pin rows use flat destination fields. Prefix children must
   use the ancestor continuation (`│  ` vs `   `) so tab/agent nesting lines
   up under the last or non-last parent space.
