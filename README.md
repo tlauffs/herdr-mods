@@ -10,13 +10,17 @@ key of its own.
 | Mod | What it does |
 | --- | --- |
 | [`better-picker`](better-picker/) | Telescope-style switcher and agent dashboard — Spaces tree and priority-sorted Agents view (`Tab`), fuzzy search, per-host New space actions, persistent pins on `1`–`9` slots plus Herdr native agent pins (`Ctrl+P`), inline rename and a live text preview. |
-| [`wt`](wt/) | (WIP) Worktree hub — keyboard access to a repo's git worktrees: list, open, new, remove, prune. |
+| [`wt`](wt/) | Worktree hub — list, open and create git worktrees (`n` shell worktree, `a` worktree + agent), with `.env`/`.worktreeinclude` seeding and setup running before the agent starts; re-run setup (`s`), remove via Herdr's dialog (`d`) and prune (`p`). |
 
 ## Better Picker previews
 
 ![Better Picker — Spaces switcher and agent triage](better-picker/preview.png)
 
 ![Better Picker — Agents dashboard](better-picker/preview-agents.png)
+
+## Worktree hub preview
+
+![Worktree hub — list, create form and setup terminal](wt/preview.png)
 
 To install one, read its `RECIPE.md` and every file first, copy
 `mods/<name>/` into `~/.config/herdr-app/mods/`, merge the `keys.json`

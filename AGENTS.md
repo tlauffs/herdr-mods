@@ -29,7 +29,7 @@ Recipes:
   `main.js` per its `RECIPE.md`. Its internal row model and UI gotchas (`rowType`,
   `selKey`, `previewPane`, inline rename focus handling) are documented in
   `better-picker/RECIPE.md` `Watch out` — read that before editing it.
-- `wt/` — WIP worktree hub, also single-file `main.js` per its `RECIPE.md`.
+- `wt/` — Worktree hub, also single-file `main.js` per its `RECIPE.md`.
 
 When editing either mod, keep its single-file shape or update its `RECIPE.md`
 (`Built from` / `Done when`) and `README.md` in the same change.
