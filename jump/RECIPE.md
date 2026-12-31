@@ -18,7 +18,7 @@ popover background, 1 px border and theme text.
 - **Prompt bar**, 48 px at the top: search icon from
   `mods/workspace-chrome/search.svg`, a single-line text input
   (`Jump to space, worktree, tab or agent…`), and on the right a
-  `results / total` count when searching (`total` includes action rows in
+  `results / total` count when searching (`total` is all destinations in
   Spaces mode; agents only in Agents mode) plus a segmented **Spaces / Agents
   switch** (`viewSwitchEl`, `bg(t.raised)` track, active segment `bg(t.selected)`):
   `Spaces N` (space count) and `Agents M` (agent count). Clicking a segment
@@ -51,9 +51,10 @@ popover background, 1 px border and theme text.
   background) and right-side `sub` only on agents (program name). Repo group
   rows and space rows (when they have tabs) fold their children.
 - **Footer**, 34 px under the left column only: `↑↓ move · ↵ jump` (`↵ focus`
-  in Agents mode) `· ⇥ agents` (`⇥ spaces` in Agents mode) `· ^p pin · ^d close
-  tab · esc close`, plus `←→ fold` in Spaces browse (`!inAgents && !m.query`)
-  and `1–9 pinned` in Spaces browse when pins exist. Feedback notes replace the hints briefly: `Pinned · 1`,
+  in Agents mode) `· ⇥ agents` (`⇥ spaces` in Agents mode) `· ^r rename` (`^r
+  rename tab` in Agents mode) `· ^p pin · ^d close tab · esc close`, plus
+  `←→ fold` in Spaces browse (`!inAgents && !m.query`) and `1–9 pinned` in
+  Spaces browse when pins exist. Feedback notes replace the hints briefly: `Pinned · 1`,
   `Unpinned`, `Closed tab`, pin errors, store write errors.
 
 The picker has two modes (`this.viewMode`, `"spaces"` or `"agents"`). It always
@@ -104,8 +105,10 @@ Spaces mode, and refreshes the preview snapshot.
    shortcut rows `←`/`→` do nothing). Fold state is view-instance state
    (`toggled` map for repos, `foldedSpaces` set for spaces) and resets on
    close.
-4. **Actions** — `New tab` (active space), `New space` (this computer), and
-   `New space on <machine>` for each connected, non-temporary machine.
+There are **no action/create rows anywhere** (neither browse nor search):
+jump is a pure switcher/dashboard. Creating tabs/spaces uses Herdr directly
+(`ctrl-shift-n` → `space.new`, `ctrl-shift-t` → `tab.new`, `ctrl-shift-p` →
+`app.palette`).
 
 **Agents mode** (`this.viewMode === "agents"`) is an agent dashboard:
 
@@ -132,20 +135,20 @@ Spaces mode, and refreshes the preview snapshot.
   `a.since`). `pollSnapshot` recomputes a 20 s bucket on its existing timer
   and calls `cx.notify()` when it rolls over in Agents mode so durations
   tick without a new timer.
-- With a query, Agents mode scores **agent destinations only** (no spaces,
-  tabs or actions, no section headers) and sorts by score descending, then
+- With a query, Agents mode scores **agent destinations only** (no spaces or
+  tabs, no section headers) and sorts by score descending, then
   `AGENT_RANK` descending, then label. Rows also use `agentDash` styling.
 - Selecting an agent shows the preview metadata (`working · 4m in state ·
   active`) plus its live 96-line terminal snapshot, so you can triage what
   an agent is doing or blocked on before pressing Enter to focus it.
 
-In Spaces mode, typing switches to a flat search list: every destination (all spaces, tabs
-and agents) and action scored against the query, sorted best-first, with no
+In Spaces mode, typing switches to a flat search list: every destination (all
+spaces, tabs and agents) scored against the query, sorted best-first, with no
 section headers or machine grouping (machine headers stay browse-only so
 they never push a weaker local match above a stronger remote one; typing
-machine name still narrows to it via the `machine` search field). Arrow keys wrap across all selectable rows,
-including nested tabs and agents (and never on header/divider rows).
-`Enter` on a repo row toggles its fold; on an action runs it; on a
+machine name still narrows to it via the `machine` search field). Arrow keys
+wrap across all selectable rows, including nested tabs and agents (and never
+on header/divider rows). `Enter` on a repo row toggles its fold; on a
 space/tab/agent destination jumps and closes. Clicking a row does the same
 (except a space row's chevron, which only folds).
 
@@ -158,16 +161,15 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
   named tabs), tab name, running program/mod, breadcrumb, space name,
   branch, folders, machine. For agents — cleaned title, raw title, program,
   app, tab name, location breadcrumb, space fields, machine, status and its
-  word (`working`, `needs you`, `finished`, `idle`). Actions carry their
-  label plus create keywords and machine. Multi-word queries match tokens
-  independently across fields.
+  word (`working`, `needs you`, `finished`, `idle`). Multi-word queries match
+  tokens independently across fields.
 - **Scoring**: exact match 1000, prefix match `820 - length`, substring
   (`560 + boundary bonus - position penalty - length`) or a fuzzy
   subsequence score with adjacency bonuses and gap/leading penalties (drops
   below 10). Field weights: label 2.2, space/tab name 1.9, program 1.6–1.7,
   branch/crumb 1.4–1.5, group/space 1.3–1.4, folders 0.9–1.0, machine 0.8,
   status/markers 0.7–0.8. Search boosts pinned +260, recent +40, active +20.
-  Ties sort by label. Actions score in the same pool.
+  Ties sort by label.
 - **Selection**: tracked by unique row key (`selKey`) rather than a
   bare index, so async store/repo/machine loads and changing rows preserve
   the selection. Shortcut rows use `pin:<slot>:<dest key>` and
@@ -199,18 +201,28 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
   at the 12-entry history.
 - **Recents**: jumping records the destination key at the front, de-dupes
   and keeps the latest 12; browse shows the first six that resolve and are
-  not pinned. Actions do not enter recents. Recents/pins for closed
+  not pinned. Recents/pins for closed
   destinations simply stay hidden; stale entries remain in the file.
 - **Jumping**: awaits the store write before closing (so the recent write is
   not cancelled with the overlay), then runs `space.select {id}`,
-  `tab.select {id}` or `agent.focus {terminal}`. Actions close first, then
-  run `tab.new` or `space.new {machine}` (`""` for local).
+  `tab.select {id}` or `agent.focus {terminal}`.
+- **Rename**: `ctrl+r` (`renameSelected`) closes jump first
+  (`this.leaving = true; this.close()`) and then runs Herdr's native rename
+  command **without `name`**, so Herdr opens its own rename dialog (`prompt`
+  overlay — same close-then-run pattern as Herdr's `menu` mod `choose()`,
+  avoiding stacked popups): `space` rows run `space.rename {id}`, `tab` rows
+  run `tab.rename {id}`, and `agent` rows rename the tab containing the
+  agent (`tab.rename {id: dest.agent.tab}`; footer shows `^r rename tab` in
+  Agents mode). Empty name restores Herdr's default (folder-based space
+  name / tab number). On non-destination rows (repo groups) it keeps jump
+  open and shows a note. `Enter` in the native dialog saves, `Escape` cancels
+  without changes.
 - **Close tab**: `ctrl+d` on a tab or agent row runs
   `tab.close {id, confirmed: true}` and keeps the picker open; focus is
   returned to the prompt after 150 ms. On any other row it shows a note
   instead. The list updates live as the tab disappears.
 - **Preview**: metadata for the selected row — repo name/count/checkouts and
-  machine on repo rows, action description, space/worktree/tab/agent fields
+  machine on repo rows, space/worktree/tab/agent fields
   (with `Machine` showing the machine name or `This computer`), space
   tabs/agents lists, terminal address, folder, branch, panes. Machine
   headers are never selected, so they have no preview state. Below a divider
@@ -268,10 +280,11 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
   per-space colors as the sidebar and picker; `theme()` for colors;
   `settings().font_family` for the snapshot; shipped `mods/workspace-chrome`
   SVGs (`search.svg`, `branch.svg`, `terminal.svg`, `folder.svg`,
-  `monitor.svg`, `server.svg`, `chevron-down.svg`, `chevron-right.svg`).
+  `monitor.svg`, `server.svg`, `pin.svg`, `chevron-down.svg`,
+  `chevron-right.svg`).
 - App commands: `space.select`, `tab.select`, `agent.focus`, `tab.close`,
-  `tab.new`, `space.new`, plus overlay open/close. Programs: `git rev-parse`,
-  `hc machine ls --json`, `hc read`.
+  `space.rename`, `tab.rename`, `terminal.pin`, plus overlay open/close.
+  Programs: `git rev-parse`, `hc machine ls --json`, `hc read`.
 - Disclosure: no network. Runs only the git and `hc` commands listed above;
   reads/writes only `~/.config/herdr-app/jump.json`; references the shipped
   `workspace-chrome` SVG icons and shared `space.colors`. No other mods,
@@ -312,8 +325,8 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
   `rowType !== "header"` filter excludes them from `selectable` and they
   never receive selection, Enter, click or `←`/`→`. `machineRecords` holds
   `hc machine ls --json` records keyed by `name` (non-temporary) for the
-  status dot/label; `this.machines` stays the array of connected names for
-  `New space on …` actions. `←`/`→` are handled in `key()` only when
+  status dot/label (no `this.machines` action list exists). `←`/`→` are
+  handled in `key()` only when
   `this.query` is empty, so they never steal cursor movement in a filter.
   Tree rows carry `depth`, `tree: true`, `hasKids`, `folded`, `badge`
   (`"main"`/`"worktree"` or `null`) and `sub` (agent program only).

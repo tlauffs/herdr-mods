@@ -237,7 +237,6 @@ export default class Jump extends View {
     this.viewMode = "spaces";
     this.pendingAgentPins = new Map();
     this.durBucket = Math.floor(Date.now() / 20000);
-    this.machines = [];
     this.machineRecords = new Map();
     this.pins = [];
     this.recents = [];
@@ -348,7 +347,6 @@ export default class Jump extends View {
         const parsed = JSON.parse(r.stdout);
         const list = (parsed.machines ?? []).filter((m) => !m.temporary);
         this.machineRecords = new Map(list.map((m) => [m.name, m]));
-        this.machines = list.filter((m) => m.state === "connected").map((m) => m.name);
       }
     } catch { /* no machines */ }
     cx.notify();
@@ -594,16 +592,7 @@ export default class Jump extends View {
       }
     }
 
-    const actions = [
-      { key: "action:new-tab", type: "new-tab", label: "New tab", sub: "in the active space", fields: [{ text: "new tab", weight: 2.2 }, { text: "tab create", weight: 1.0 }] },
-      { key: "action:new-space", type: "new-space", machine: null, label: "New space", sub: "on this computer", fields: [{ text: "new space", weight: 2.2 }, { text: "space create here", weight: 1.0 }] },
-      ...this.machines.map((m) => ({
-        key: `action:new-space:${m}`, type: "new-space", machine: m,
-        label: `New space on ${m}`, sub: "remote machine",
-        fields: [{ text: `new space on ${m}`, weight: 2.2 }, { text: `space create ${m}`, weight: 1.0 }],
-      })),
-    ];
-    return { dests, actions, groups };
+    return { dests, groups };
   }
 
   resolvedPins(destMap) {
@@ -628,7 +617,6 @@ export default class Jump extends View {
       key: dest.key, rowType: "dest", dest, pinSlot: dest.pinSlot ?? null,
       depth: 0, prefix: "", ...extra,
     });
-    const actionRow = (action) => ({ key: action.key, rowType: "action", action });
     const header = (label, n) => ({ key: `header:${n}:${label}`, rowType: "header", label });
 
     if (this.viewMode === "agents") {
@@ -774,10 +762,6 @@ export default class Jump extends View {
         rows.push(header("Spaces", headerN++));
         for (const r of spaceRows) rows.push(r);
       }
-      if (data.actions.length) {
-        rows.push(header("Actions", headerN++));
-        for (const a of data.actions) rows.push(actionRow(a));
-      }
       return { rows, destMap, data, query, mode: this.viewMode, pinned: pins.length };
     }
 
@@ -790,15 +774,10 @@ export default class Jump extends View {
       if (d.active) score += 20;
       scored.push({ row: destRow(d), score, label: d.label, kind: d.kind });
     }
-    for (const a of data.actions) {
-      const score = scoreFields(a.fields, query);
-      if (score === null) continue;
-      scored.push({ row: actionRow(a), score, label: a.label, kind: "action" });
-    }
     scored.sort((a, b) => b.score - a.score || byName(a.label, b.label));
     return {
       rows: scored.map((s) => s.row), destMap, data, query,
-      resultCount: scored.length, totalCount: data.dests.length + data.actions.length,
+      resultCount: scored.length, totalCount: data.dests.length,
       mode: this.viewMode, pinned: pins.length,
     };
   }
@@ -875,10 +854,6 @@ export default class Jump extends View {
       this.setGroupExpanded(row.g, !this.isExpanded(row.g), cx);
       return;
     }
-    if (row.rowType === "action") {
-      this.performAction(row.action, cx);
-      return;
-    }
     if (row.rowType === "dest") this.jump(row.dest, cx);
   }
 
@@ -941,13 +916,6 @@ export default class Jump extends View {
     if (row.rowType === "dest" && row.dest.kind === "space" && row.tree) {
       if (this.isSpaceExpanded(row.dest.s) !== expanded) this.setSpaceExpanded(row.dest.s, expanded, cx);
     }
-  }
-
-  performAction(action, cx) {
-    this.leaving = true;
-    this.close();
-    if (action.type === "new-tab") run("tab.new");
-    else if (action.type === "new-space") run("space.new", { machine: action.machine ?? "" });
   }
 
   jump(dest, cx) {
@@ -1024,6 +992,24 @@ export default class Jump extends View {
     cx.notify();
   }
 
+  renameSelected(cx) {
+    const row = this.model().selected;
+    const dest = row?.rowType === "dest" ? row.dest : null;
+    let cmd = null;
+    let args = null;
+    if (dest?.kind === "space") { cmd = "space.rename"; args = { id: dest.s.id }; }
+    else if (dest?.kind === "tab") { cmd = "tab.rename"; args = { id: dest.tab.id }; }
+    else if (dest?.kind === "agent") { cmd = "tab.rename"; args = { id: dest.agent.tab }; }
+    if (!cmd) {
+      this.note = "Select a space, tab or agent to rename";
+      cx.notify();
+      return;
+    }
+    this.leaving = true;
+    this.close();
+    run(cmd, args);
+  }
+
   closeSelectedTab(cx) {
     const m = this.model();
     const row = m.selected;
@@ -1051,6 +1037,7 @@ export default class Jump extends View {
     const m = e.modifiers ?? {};
     const k = e.key;
     if (m.control && !m.alt && !m.platform) {
+      if (k === "r" || k === "R") { this.renameSelected(cx); cx.stop_propagation(); return; }
       if (k === "p" || k === "P") { this.togglePin(cx); cx.stop_propagation(); return; }
       if (k === "d" || k === "D") { this.closeSelectedTab(cx); cx.stop_propagation(); return; }
     }
@@ -1258,13 +1245,6 @@ export default class Jump extends View {
       .child(div().flex_none().text_size(11).text_color(t.dim).child(`repo · ${row.count} space${row.count === 1 ? "" : "s"}`));
   }
 
-  actionRowEl(t, row, selected, cx) {
-    return this.rowShell(t, row, selected, (r, cx2) => this.activateRow(r, cx2))
-      .child(h_flex().w(18).flex_none().justify_center().text_color(t.dim).child("+"))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(row.action.label))
-      .when(!!row.action.sub, (el) => el.child(div().flex_none().max_w("48%").truncate().text_size(11).text_color(t.dim).child(row.action.sub)));
-  }
-
   viewSwitchEl(t, m) {
     const mode = m.mode ?? this.viewMode;
     const spaceCount = spaces().length;
@@ -1331,11 +1311,6 @@ export default class Jump extends View {
       }
       if (g.spaces.length > 10) children.push(dim(`+${g.spaces.length - 10} more`, 11));
       children.push(this.metaRow(t, "Machine", g.spaces[0]?.machine || "This computer"));
-    } else if (row.rowType === "action") {
-      const a = row.action;
-      children.push(section("Action"));
-      children.push(title(a.label));
-      children.push(dim(a.type === "new-tab" ? "Open a new tab in the active space." : (a.machine ? `Create a new space on ${a.machine} with its first terminal.` : "Create a new space with its first terminal.")));
     } else if (dest) {
       if (dest.kind === "space") {
         const s = dest.s;
@@ -1442,7 +1417,6 @@ export default class Jump extends View {
       if (sel) selectedKid = kids.length;
       if (row.rowType === "header") kids.push(row.machineHeader ? this.machineHeaderEl(t, row) : this.headerRowEl(t, row));
       else if (row.rowType === "repo") kids.push(this.repoRowEl(t, row, sel, cx));
-      else if (row.rowType === "action") kids.push(this.actionRowEl(t, row, sel, cx));
       else kids.push(this.destRowEl(t, row, sel, cx));
     });
 
@@ -1470,6 +1444,7 @@ export default class Jump extends View {
         .child(hint(t, "↵", inAgents ? "focus" : "jump"))
         .child(hint(t, "⇥", inAgents ? "spaces" : "agents"))
         .when(!inAgents && !m.query, (el) => el.child(hint(t, "←→", "fold")))
+        .child(hint(t, "^r", inAgents ? "rename tab" : "rename"))
         .child(hint(t, "^p", "pin"))
         .when(!inAgents && !m.query && m.pinned > 0, (el) => el.child(hint(t, "1–9", "pinned")))
         .child(hint(t, "^d", "close tab"))
