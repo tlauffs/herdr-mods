@@ -12,7 +12,7 @@ and a preview pane shows context plus a text snapshot of the terminal.
 A popup over the layout (`mod.json`: `kind: "popup"`, `at: "top"`,
 `offset: 28`, `width: 0.92`, `height: 0.86`, `frame: "none"`). The mod paints
 its own rounded 12 px panel, sized from `window.viewport_size()` (92% × 86%,
-clamped to 760×460 … 1480×1020; 1120×700 when no window is readable), with
+clamped to 760×460 … 1600×1100; 1120×700 when no window is readable), with
 popover background, 1 px border and theme text.
 
 - **Prompt bar**, 48 px at the top: search icon from
@@ -20,15 +20,17 @@ popover background, 1 px border and theme text.
   (`Jump to space, worktree, tab or agent…`), and a right-aligned count.
   Empty prompt: `N spaces · M agents`. Searching: `results / total` where
   total includes action rows.
-- **Body**: a scrollable result list on the left and a preview pane on the
-  right (50% of the panel width, 340–740 px). Rows are 30 px, section
-  headers 26 px, selected row background with an accent left border (2 px),
-  no selection bar on headers. Browse renders Spaces as a tree with
-  monospace connectors, repo/space/terminal icons and role badges.
-- **Footer**, 34 px: `↑↓ move · ↵ jump · ^p pin · ^d close tab · esc close`,
-  plus `1–9 pinned` when pins exist and the prompt is empty. Feedback notes
-  replace the hints briefly: `Pinned · 1`, `Unpinned`, `Closed tab`, pin
-  errors, store write errors.
+- **Body**: the left column holds the scrollable result list and its footer;
+  the preview pane fills the right column (42% of the panel width,
+  320–700 px). The preview runs the full body height down to the panel's
+  bottom edge. Rows are 30 px, section headers 26 px, selected row
+  background with an accent left border (2 px), no selection bar on
+  headers. Browse renders Spaces as a tree with monospace connectors,
+  repo/space/terminal icons and role badges.
+- **Footer**, 34 px under the left column only: `↑↓ move · ↵ jump · ^p pin ·
+  ^d close tab · esc close`, plus `1–9 pinned` when pins exist and the
+  prompt is empty. Feedback notes replace the hints briefly: `Pinned · 1`,
+  `Unpinned`, `Closed tab`, pin errors, store write errors.
 
 Browse (empty prompt) has these sections in order:
 

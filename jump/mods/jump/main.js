@@ -186,8 +186,8 @@ function panelSize() {
     const v = window.viewport_size();
     if (v && v.width > 0 && v.height > 0) {
       return {
-        w: Math.max(760, Math.min(1480, Math.floor(v.width * 0.92))),
-        h: Math.max(460, Math.min(1020, Math.floor(v.height * 0.86))),
+        w: Math.max(760, Math.min(1600, Math.floor(v.width * 0.92))),
+        h: Math.max(460, Math.min(1100, Math.floor(v.height * 0.86))),
       };
     }
   } catch { /* check mode / no window */ }
@@ -1205,8 +1205,8 @@ export default class Jump extends View {
     }
 
     const size = panelSize();
-    const previewW = Math.min(740, Math.max(340, Math.floor(size.w * 0.5)));
-    const listArea = v_flex().flex_1().min_w(0).min_h(0).h_full().relative()
+    const previewW = Math.min(700, Math.max(320, Math.floor(size.w * 0.42)));
+    const listArea = v_flex().flex_1().min_w(0).min_h(0).relative()
       .when(m.rows.length === 0, (el) => el.child(
         v_flex().size_full().items_center().justify_center().text_size(12).text_color(t.dim).child("No matches")
       ))
@@ -1229,6 +1229,10 @@ export default class Jump extends View {
         .child(hint(t, "^d", "close tab"))
         .child(hint(t, "esc", "close"));
 
+    const leftPane = v_flex().flex_1().min_w(0).min_h(0).h_full()
+      .child(listArea)
+      .child(footer);
+
     const panel = v_flex().id("jump").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .w(size.w).h(size.h).min_h(0).rounded(12).overflow_hidden()
       .bg(t.popover).border_1().border_color(t.border).text_size(13)
@@ -1240,10 +1244,9 @@ export default class Jump extends View {
       )
       .child(
         h_flex().flex_1().min_h(0).items_start()
-          .child(listArea)
+          .child(leftPane)
           .child(this.previewPane(t, m, previewW))
-      )
-      .child(footer);
+      );
 
     return h_flex().size_full().justify_center().items_start().child(panel);
   }
