@@ -1108,16 +1108,35 @@ export default class Jump extends View {
             .child(svg(`mods/workspace-chrome/chevron-${row.folded ? "right" : "down"}.svg`).size(10).flex_none()))
       ))
       .child(lead)
-      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).when(d.active || selected, (el) => el.font_semibold()).child(d.label))
-      .when(Boolean(badge), (el) => el.child(
-        h_flex().flex_none().px(5).py(1).rounded(4).bg(t.raised).items_center().justify_center()
-          .text_size(9.5).font_semibold()
-          .text_color(badge === "worktree" ? t.accent : badge === "main" ? t.muted : t.dim)
-          .child(badge)
-      ))
-      .when(!!sub, (el) => el.child(div().flex_none().max_w("36%").truncate().text_size(11).text_color(t.dim).child(sub)))
+      .when(!row.tree, (el) => {
+        const machine = d.s?.machine || null;
+        const subText = machine ? String(sub ?? "").split(" · ").filter((part) => part !== machine).join(" · ") : sub;
+        return el
+          .child(h_flex().flex_1().min_w(0).items_center().gap(10)
+            .child(div().flex_none().max_w("60%").truncate().text_size(13).text_color(t.foreground).when(d.active || selected, (x) => x.font_semibold()).child(d.label))
+            .when(!!subText, (x) => x.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(subText)))
+            .when(!subText, (x) => x.child(div().flex_1()))
+          )
+          .when(Boolean(machine), (x) => x.child(this.machineChip(t, machine)));
+      })
+      .when(row.tree, (el) => el
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).when(d.active || selected, (x) => x.font_semibold()).child(d.label))
+        .when(Boolean(badge), (x) => x.child(
+          h_flex().flex_none().px(5).py(1).rounded(4).bg(t.raised).items_center().justify_center()
+            .text_size(9.5).font_semibold()
+            .text_color(badge === "worktree" ? t.accent : badge === "main" ? t.muted : t.dim)
+            .child(badge)
+        ))
+        .when(!!sub, (x) => x.child(div().flex_none().max_w("36%").truncate().text_size(11).text_color(t.dim).child(sub)))
+      )
       .when(d.active, (el) => el.child(div().w(5).h(5).flex_none().rounded(3).bg(t.accent)))
       .when(!!trailStatus, (el) => el.child(this.statusGlyph(t, trailStatus)));
+  }
+
+  machineChip(t, machine) {
+    return h_flex().flex_none().px(6).py(1).rounded(4).bg(t.raised).items_center().gap(4)
+      .child(svg("mods/workspace-chrome/server.svg").size(10).flex_none().text_color(t.accent))
+      .child(div().flex_none().max_w(150).truncate().text_size(10).font_semibold().text_color(t.accent).child(machine));
   }
 
   rowPrefix(t, row) {

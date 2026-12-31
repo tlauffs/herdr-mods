@@ -25,7 +25,14 @@ popover background, 1 px border and theme text.
   320–700 px). The preview runs the full body height down to the panel's
   bottom edge. Rows are 30 px, section headers 26 px, selected row
   background with an accent left border (2 px), no selection bar on
-  headers. Browse renders Spaces as a tree with monospace connectors,
+  headers. Non-tree destination rows (search, Pinned, Recent) place the
+  breadcrumb/path `sub` directly after the label (label `flex_none`
+  max-w 60% at 13 px, then `sub` `flex_1` at 11.5 px in `t.muted`), and show
+  a remote machine chip (`server.svg` + machine name in accent on
+  `t.raised` via `machineChip`) on the right whenever `d.s.machine` is set
+  (machine omitted from `sub` then so it isn't printed twice). Tree rows
+  keep label, role badge and dim right-side `sub` (max-w 36%). Browse
+  renders Spaces as a tree with monospace connectors,
   repo/space/terminal icons and role badges. Repo group rows and space rows
   (when they have tabs) fold their children.
 - **Footer**, 34 px under the left column only: `↑↓ move · ↵ jump · ←→ fold ·
@@ -75,7 +82,9 @@ Browse (empty prompt) has these sections in order:
 
 Typing switches to a flat search list: every destination (all spaces, tabs
 and agents) and action scored against the query, sorted best-first, with no
-section headers or grouping. Arrow keys wrap across all selectable rows,
+section headers or machine grouping (machine headers stay browse-only so
+they never push a weaker local match above a stronger remote one; typing
+machine name still narrows to it via the `machine` search field). Arrow keys wrap across all selectable rows,
 including nested tabs and agents (and never on header/divider rows).
 `Enter` on a repo row toggles its fold; on an action runs it; on a
 space/tab/agent destination jumps and closes. Clicking a row does the same
