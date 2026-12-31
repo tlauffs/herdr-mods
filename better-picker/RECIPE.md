@@ -159,8 +159,6 @@ Sections in order (all optional sections hidden when empty):
      row jumps.
    - There are **no action/create rows** anywhere in browse or search.
 
-![Better Picker — Agents](preview-agents.png)
-
 ### Agents mode
 
 - **Empty prompt** — an agent dashboard grouped by non-selectable headers
@@ -338,8 +336,7 @@ Sections in order (all optional sections hidden when empty):
     }
     ```
 
-    `RECIPE.md`, `preview.png` (Spaces hero) and `preview-agents.png`
-    (Agents hero) stay out of `~/.config/herdr-app` on install.
+    `RECIPE.md` and `preview.png` stay out of `~/.config/herdr-app` on install.
 
 - **Imports**: `View`, `div`, `svg` from `gpui-kit`; `v_flex`, `h_flex`,
   `InputState`, `Input`, `ScrollHandle` from `gpui-base`; `spaces`, `panes`,

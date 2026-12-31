@@ -12,6 +12,12 @@ key of its own.
 | [`better-picker`](better-picker/) | Telescope-style switcher and agent dashboard — Spaces tree and priority-sorted Agents view (`Tab`), fuzzy search, persistent pins on `1`–`9` slots plus Herdr native agent pins (`Ctrl+P`), inline rename and a live text preview. |
 | [`wt`](wt/) | (WIP) Worktree hub — keyboard access to a repo's git worktrees: list, open, new, remove, prune. |
 
+## Better Picker previews
+
+![Better Picker — Spaces switcher and agent triage](better-picker/preview.png)
+
+![Better Picker — Agents dashboard](assets/better-picker-agents.png)
+
 To install one, read its `RECIPE.md` and every file first, copy
 `mods/<name>/` into `~/.config/herdr-app/mods/`, merge the `keys.json`
 snippet into yours (ask before replacing a key you already use), and leave
