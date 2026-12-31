@@ -1,4 +1,4 @@
-# Jump
+# Better Picker
 
 A fast Telescope-style switcher and agent dashboard for Herdr. A wide,
 top-anchored dark popup opens with a clean prompt on top, a hierarchical
@@ -11,7 +11,7 @@ a persistent `1`–`9` slot (`1`–`9` on an empty prompt jumps straight there);
 in Agents view `Ctrl+P` toggles Herdr's native agent pin (shared with Herdr's
 agents sidebar).
 
-![Jump](preview.png)
+![Better Picker](preview.png)
 
 ## What you see
 
@@ -114,9 +114,9 @@ agents sidebar).
 ## How it behaves
 
 The picker has two modes, **Spaces** and **Agents**, and opens in Spaces
-mode by default (passing overlay prop `mode: "agents"`, for example
-`openOverlay({ mod: "jump", kind: "popup", props: { mode: "agents" } })`, opens
-it straight into Agents view). `Tab` (with no Ctrl/Alt/Super modifier; Shift
+mode by default (overlay props `mode: "agents"` and optional `select` destination
+row key preselect the view and row when opened programmatically, e.g.
+`openOverlay({ mod: "better-picker", kind: "popup", props: { mode: "agents" } })`). `Tab` (with no Ctrl/Alt/Super modifier; Shift
 allowed) toggles
 between them, as does clicking either switch segment. Switching keeps focus
 in the prompt and keeps any typed query (filtering the new mode's items),
@@ -159,7 +159,7 @@ Sections in order (all optional sections hidden when empty):
      row jumps.
    - There are **no action/create rows** anywhere in browse or search.
 
-![Jump Agents](preview-agents.png)
+![Better Picker — Agents](preview-agents.png)
 
 ### Agents mode
 
@@ -314,14 +314,14 @@ Sections in order (all optional sections hidden when empty):
 
 - **Package layout** (one mod folder plus root `keys.json` snippet; no
   relative JS imports — one self-contained script):
-  - `mods/jump/main.js` (~1560 lines, single `View` subclass with section
+  - `mods/better-picker/main.js` (~1600 lines, single `View` subclass with section
     banners; no `tsconfig` or `.d.ts` needed at runtime).
-  - `mods/jump/mod.json`:
+  - `mods/better-picker/mod.json`:
 
     ```json
     {
       "place": "none",
-      "title": "Jump",
+      "title": "Better Picker",
       "overlay": { "kind": "popup", "at": "top", "offset": 28, "width": 0.92, "height": 0.86, "frame": "none" }
     }
     ```
@@ -333,7 +333,7 @@ Sections in order (all optional sections hidden when empty):
     ```json
     {
       "global": {
-        "ctrl-shift-k": "mod.open:jump"
+        "ctrl-shift-k": "mod.open:better-picker"
       }
     }
     ```
@@ -379,7 +379,7 @@ Sections in order (all optional sections hidden when empty):
 - **Herdr commands called via `run`**: `space.select`, `tab.select`,
   `agent.focus`, `tab.close`, `space.rename`, `tab.rename`, `terminal.pin`;
   plus `closeOverlay(props().overlay)` from `herdr` in `close()`.
-  Keybinding invokes `mod.open:jump`. Programs invoked: `git` (via `exec`) and
+  Keybinding invokes `mod.open:better-picker`. Programs invoked: `git` (via `exec`) and
   `hc` (via `herdr`'s `hc()` helper: `hc machine ls --json`, `hc read`).
 - **Disclosure / footprint**: no network calls. Executes `git` locally or on
   a remote machine (`on: space.machine`) to detect repos, and `hc machine ls`
@@ -474,19 +474,19 @@ All of these pass on a clean install (copy `mods/jump` into a mods folder,
 merge `keys.json` with consent, then run from there):
 
 1. **Static and check-mode validation**:
-   - `herdr-app check <dir>/mods/jump` exits `0` and prints `check passed` with
+   - `herdr-app check <dir>/mods/better-picker` exits `0` and prints `check passed` with
      no warnings — also when tested on a fresh copy containing **only**
      `main.js` and `mod.json` in an empty `HERDR_APP_HOME` (with shipped
      `mods/workspace-chrome` present), proving no dependence on editor files,
      `jump.json` or prior `space.colors`.
-   - `node --input-type=module --check < mods/jump/main.js` passes syntax check.
+   - `node --input-type=module --check < mods/better-picker/main.js` passes syntax check.
    - `mod.json` and `keys.json` parse as JSON and match the exact objects in
      **Built from**; every `mods/workspace-chrome/*.svg` path referenced in
      `main.js` (plus `monitor.svg`, `server.svg`, `chevron-down.svg`,
      `chevron-right.svg` from dynamic templates) exists under shipped
      `mods/workspace-chrome/`.
-2. **Open and close**: run `herdr-app do mod.open --name jump` (with focus on
-   Herdr). Within 1.5 s `herdr-app status` lists `"jump"` in `overlays` and
+2. **Open and close**: run `herdr-app do mod.open --name better-picker` (with focus on
+   Herdr). Within 1.5 s `herdr-app status` lists `"better-picker"` in `overlays` and
    `errors: []`. Sending `Escape` closes it (`overlays: []`). Pressing the
    merged shortcut (`Ctrl+Shift+K` if assigned) opens it too.
 3. **Spaces tree and keyed selection**: open with an empty prompt. No `Actions`
@@ -509,7 +509,7 @@ merge `keys.json` with consent, then run from there):
    skipped by `↑`/`↓`.
 6. **Inline rename without closing**: select a tab row (or search for it and
    select it), press `Ctrl+R` — an inline accent-bordered input appears inside
-   that row, overlay `"jump"` stays open, current name remains with cursor at
+   that row, overlay `"better-picker"` stays open, current name remains with cursor at
    end. Press `Ctrl+R` again — inline input disappears, overlay stays open,
    tab name unchanged and prompt input not polluted with `r`. Repeat and type
    a new name, press `Enter` — row label updates to the new name and overlay
