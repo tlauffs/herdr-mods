@@ -227,7 +227,11 @@ Sections in order (all optional sections hidden when empty):
   (tab) or `agent.focus {terminal: address}` (agent).
 - **Pins (`Ctrl+P`)**:
   - **Spaces mode**: toggles a jump slot pin in `jump.json`. New pins take the
-    lowest free slot 1–9; existing keep their slot; unpin frees it. All 9 full
+    lowest free slot 1–9; existing keep their slot; unpin frees it. A pin whose
+    space, tab or agent is closed/deleted is automatically removed from
+    `jump.json` and frees its slot (checked after loading the store and on each
+    300 ms poll while open); pins on remote machines that are offline or still
+    loading are kept until the machine is reachable again. All 9 full
     shows a note and does not save. `1`–`9` typed on an empty prompt (Spaces
     mode only) immediately jumps to that pin slot if it resolves (clearing
     input and suppressing the resulting change event first); if no pin

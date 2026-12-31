@@ -24,7 +24,7 @@ The preview pane on the right shows metadata plus a live-updating terminal text 
 - `Tab` — switch Spaces ↔ Agents (keeps prompt focus and your filter text)
 - `←` `→` — fold / unfold a repo group or space row
 - `1`–`9` — on an empty prompt in Spaces view, jump straight to that pinned slot
-- `Ctrl+P` — pin: persistent `1–9` slot pins in Spaces, Herdr's native agent pins in Agents (same pins as Herdr's sidebar)
+- `Ctrl+P` — pin: persistent `1–9` slot pins in Spaces (closing/deleting a pinned target removes its pin and frees its slot), Herdr's native agent pins in Agents (same pins as Herdr's sidebar)
 - `Ctrl+R` — rename space or tab inline without closing (cursor starts at end of current name; `Enter`/`Tab` saves, `Ctrl+R` again cancels)
 - `Ctrl+D` — close the selected tab and stay in the picker
 - Typing — fuzzy multi-field filter across names, branches, folders, programs, machines and status words (`needs you`, etc.)
