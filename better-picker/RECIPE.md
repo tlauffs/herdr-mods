@@ -1,6 +1,6 @@
 # Better Picker
 
-A Telescope-style switcher and agent dashboard for Herdr in one dark popup: a Spaces and worktree tree and an Agents priority view on Tab, with a live terminal preview, inline rename and 1–9 pins.
+A Telescope-style fuzzy switcher and agent dashboard for Herdr: one dark popup with a Spaces and worktree tree, Harpoon-style 1–9 pins and an Agents priority view on Tab, plus live terminal preview and inline rename.
 
 ![Better Picker](preview.png)
 
