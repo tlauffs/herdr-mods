@@ -1,0 +1,1128 @@
+// Jump: a Telescope-style switcher for spaces, worktrees, tabs and agents.
+// Type to fuzzy-filter, arrows to move, Enter to jump. Pins live on 1-9 and
+// recents fill the empty prompt; a preview pane shows context and terminal text.
+
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
+import {
+  spaces, panes, agents, run, props, closeOverlay, readTextFile,
+  writeTextFile, appHome, home, exec, hc, checking, theme, settings, shared,
+  setShared, terminalRows,
+} from "herdr";
+
+const STORE_FILE = "jump.json";
+const ROW_H = 30;
+const HEAD_H = 26;
+const PROMPT_H = 48;
+const FOOT_H = 34;
+const MAX_PINS = 9;
+const MAX_RECENTS = 6;
+const RECENT_HISTORY = 12;
+
+const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const WORDS = { working: "working", blocked: "needs you", done: "finished", idle: "idle" };
+
+// Space colors match the picker and sidebar: stored by space id in shared "space.colors".
+const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+const PROJECT_COLORS = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
+
+const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
+
+function cleanTitle(s) {
+  return (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
+}
+
+function byName(a, b) {
+  const x = String(a ?? "").toLowerCase(), y = String(b ?? "").toLowerCase();
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+function tilde(path, userHome) {
+  const p = String(path ?? "").replace(/\\/g, "/");
+  const h = String(userHome ?? "").replace(/\\/g, "/");
+  return h && p.startsWith(h) ? `~${p.slice(h.length)}` : p;
+}
+
+function spaceColors() {
+  const ids = new Set(spaces().map((s) => s.id));
+  const current = shared("space.colors");
+  const kept = Object.fromEntries(Object.entries(current ?? {}).filter(([id]) => ids.has(id)));
+  let changed = Object.keys(kept).length !== Object.keys(current ?? {}).length;
+  for (const s of spaces()) {
+    if (kept[s.id] || s.name === "~") continue;
+    const uses = (c) => Object.values(kept).filter((v) => v === c).length;
+    kept[s.id] = PROJECT_COLORS.reduce((best, c) => (uses(c) < uses(best) ? c : best));
+    changed = true;
+  }
+  if (changed) setShared("space.colors", kept);
+  return kept;
+}
+
+function spaceColor(t, s) {
+  if (s.name === "~") return t.dim;
+  const c = spaceColors()[s.id] ?? PROJECT_COLORS[0];
+  return c.startsWith("#") ? c : (MARK[c] ?? t[c] ?? t.accent);
+}
+
+function spaceAvatar(name) {
+  return EMOJI.exec(name)?.[0] ?? ([...String(name ?? "")][0]?.toUpperCase() ?? "?");
+}
+
+function fuzzyScore(text, token) {
+  const s = String(text ?? "").toLowerCase();
+  const q = String(token ?? "").toLowerCase();
+  if (!q) return 0;
+  if (s === q) return 1000;
+  const at = s.indexOf(q);
+  if (at === 0) return 820 - Math.min(80, s.length - q.length);
+  if (at > 0) {
+    const boundary = /[\s/\-_.:]/.test(s[at - 1]) ? 160 : 0;
+    return 560 + boundary - Math.min(120, at * 4) - Math.min(60, s.length - q.length);
+  }
+  let ti = 0, first = -1, score = 120, streak = 0;
+  for (const ch of q) {
+    const found = s.indexOf(ch, ti);
+    if (found < 0) return null;
+    if (first < 0) {
+      first = found;
+      score -= Math.min(80, first * 8);
+    } else {
+      const gap = found - ti;
+      if (gap > 0) {
+        streak = 0;
+        score -= 18 + gap * 8;
+      } else {
+        streak++;
+        score += 14 + streak * 5;
+      }
+    }
+    ti = found + 1;
+  }
+  score -= Math.min(50, s.length - q.length) * 0.4;
+  return score < 10 ? null : score;
+}
+
+function scoreFields(fields, query) {
+  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return 0;
+  let total = 0;
+  for (const token of tokens) {
+    let best = null;
+    for (const f of fields) {
+      const s = fuzzyScore(f.text, token);
+      if (s === null) continue;
+      const v = s * (f.weight ?? 1);
+      if (best === null || v > best) best = v;
+    }
+    if (best === null) return null;
+    total += best;
+  }
+  return total;
+}
+
+function firstTerminalOfSpace(s) {
+  const all = panes();
+  const tabs = s?.tabs ?? [];
+  const active = tabs.find((t) => t.active) ?? tabs[0];
+  const inTab = (tabId) => all.filter((p) => p.tab === tabId);
+  if (active) {
+    const ps = inTab(active.id);
+    const p = ps.find((x) => x.focused) ?? ps.find((x) => x.terminal) ?? ps[0];
+    if (p?.terminal) return p.terminal;
+  }
+  const tabIds = new Set(tabs.map((t) => t.id));
+  return all.find((p) => tabIds.has(p.tab) && p.terminal)?.terminal ?? null;
+}
+
+function terminalForDest(dest) {
+  if (!dest) return null;
+  if (dest.kind === "agent") return dest.agent?.address ?? null;
+  if (dest.kind === "space") return firstTerminalOfSpace(dest.s);
+  if (dest.kind === "tab") {
+    const ps = panes().filter((p) => p.tab === dest.tab?.id);
+    const p = ps.find((x) => x.focused) ?? ps.find((x) => x.terminal) ?? ps[0];
+    return p?.terminal ?? null;
+  }
+  return null;
+}
+
+function cleanLines(lines) {
+  const out = [];
+  for (const raw of lines) {
+    let line = String(raw ?? "").replace(/\r/g, "");
+    line = line.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
+    out.push(line);
+  }
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  return out;
+}
+
+function panelSize() {
+  try {
+    const v = window.viewport_size();
+    if (v && v.width > 0 && v.height > 0) {
+      return {
+        w: Math.max(760, Math.min(1480, Math.floor(v.width * 0.92))),
+        h: Math.max(460, Math.min(1020, Math.floor(v.height * 0.86))),
+      };
+    }
+  } catch { /* check mode / no window */ }
+  return { w: 1120, h: 700 };
+}
+
+// Saves run one at a time in order, so two quick pin changes can never land
+// out of order. Each save retries on a stale read from another writer.
+let saveQueue = Promise.resolve();
+function saveStoreText(text) {
+  const task = saveQueue.then(async () => {
+    const path = appHome() + "/" + STORE_FILE;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const old = await readTextFile(path);
+        await writeTextFile(path, text, old ?? null);
+        return true;
+      } catch { /* stale read from a concurrent save: try again */ }
+    }
+    return false;
+  });
+  saveQueue = task.catch(() => {});
+  return task;
+}
+
+function hint(t, key, what) {
+  return h_flex().flex_none().gap(4).items_center()
+    .child(div().text_color(t.accent).font_semibold().child(key))
+    .child(div().text_color(t.dim).child(what));
+}
+
+export default class Jump extends View {
+  init(_props, cx) {
+    this.closed = false;
+    this.leaving = false;
+    this.query = "";
+    /** @type {number | null} */
+    this.at = null;
+    this.selKey = null;
+    this.preferTop = false;
+    this.pendingSelectKey = null;
+    this.reveal = true;
+    this.note = "";
+    this.machines = [];
+    this.pins = [];
+    this.recents = [];
+    this.toggled = new Map();
+    this.repos = new Map();
+    this.repoReady = false;
+    this.repoLoading = false;
+    this.repoSeen = "";
+    this.userHome = home();
+    this.snapKey = null;
+    this.snapSeq = 0;
+    this.snap = { key: null, loading: false, lines: [] };
+    this.lastSelectedKey = null;
+    this.scroll = ScrollHandle.new();
+    this.handle = cx.focus_handle();
+    this.handle.focus();
+    this.input = InputState.new({ placeholder: "Jump to space, worktree, tab or agent…" });
+    this.suppressChange = false;
+    this.input.on("change", (_e, cx) => {
+      if (this.suppressChange) return;
+      const val = this.input.value();
+      if (val === this.query) return;
+      const prev = this.query;
+      // A single digit with an empty prompt is a quick pin slot.
+      if (!prev && /^[1-9]$/.test(val)) {
+        const pin = this.pins.find((p) => p.slot === Number(val));
+        const dest = pin ? this.destMap().get(pin.key) : null;
+        if (dest) {
+          this.suppressChange = true;
+          this.input.set_value("");
+          this.suppressChange = false;
+          this.query = "";
+          this.jump(dest, cx);
+          return;
+        }
+      }
+      if (val === "") {
+        this.selKey = null;
+        this.preferTop = !prev;
+      } else {
+        this.selKey = null;
+        this.preferTop = true;
+      }
+      this.query = val;
+      this.pendingSelectKey = null;
+      this.reveal = true;
+      this.note = "";
+      this.ensureSnapshot(this.selectedDest(this.model()), cx);
+      cx.notify();
+    });
+    this.input.on("submit", (_e, cx) => {
+      const m = this.model();
+      if (m.selected) this.activateRow(m.selected, cx);
+    });
+    this.input.focus();
+    cx.timer.after(300, () => { if (!this.closed) this.input.focus(); });
+    if (!checking()) {
+      cx.spawn(async (cx) => this.loadStore(cx));
+      cx.spawn(async (cx) => this.loadMachines(cx));
+      this.loadRepos(cx);
+    }
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    closeOverlay(props().overlay);
+  }
+
+  async loadStore(cx) {
+    try {
+      const text = await readTextFile(appHome() + "/" + STORE_FILE);
+      if (text) {
+        const json = JSON.parse(text);
+        const seenSlots = new Set();
+        const pins = Array.isArray(json.pins) ? json.pins.filter((p) => p && Number.isInteger(p.slot) && p.slot >= 1 && p.slot <= MAX_PINS && typeof p.key === "string").filter((p) => {
+          if (seenSlots.has(p.slot)) return false;
+          seenSlots.add(p.slot);
+          return true;
+        }) : [];
+        // One item per slot and per key.
+        const seenKeys = new Set();
+        this.pins = pins.filter((p) => (seenKeys.has(p.key) ? false : (seenKeys.add(p.key), true))).sort((a, b) => a.slot - b.slot);
+        this.recents = Array.isArray(json.recents) ? json.recents.filter((k) => typeof k === "string") : [];
+      }
+    } catch { /* start with empty pins */ }
+    cx.notify();
+  }
+
+  async loadMachines(cx) {
+    try {
+      const r = await hc(["machine", "ls", "--json"]);
+      if (r.code === 0) {
+        const parsed = JSON.parse(r.stdout);
+        this.machines = (parsed.machines ?? []).filter((m) => m.state === "connected" && !m.temporary).map((m) => m.name);
+      }
+    } catch { /* no machines */ }
+    cx.notify();
+  }
+
+  storeText() {
+    return JSON.stringify({ pins: this.pins.map((p) => ({ ...p })), recents: [...this.recents] }, null, 2) + "\n";
+  }
+
+  persist(cx) {
+    if (checking()) return;
+    const text = this.storeText();
+    cx.spawn(async (cx) => {
+      const ok = await saveStoreText(text);
+      if (!ok) {
+        this.note = `Could not save ${STORE_FILE}`;
+        cx.notify();
+      }
+    });
+  }
+
+  repoSig() {
+    const allPanes = panes();
+    return spaces().map((s) => {
+      const tabIds = new Set((s.tabs ?? []).map((t) => t.id));
+      const live = allPanes.find((p) => tabIds.has(p.tab) && p.cwd)?.cwd ?? "";
+      return `${s.id}:${s.folder}:${live}:${s.branch}`;
+    }).join("|");
+  }
+
+  loadRepos(cx) {
+    const ps = panes();
+    const found = new Map();
+    this.repoLoading = true;
+    this.repoSeen = this.repoSig();
+    cx.spawn(async (cx) => {
+      await Promise.all(spaces().map(async (s) => {
+        const tabIds = new Set((s.tabs ?? []).map((t) => t.id));
+        const live = ps.find((p) => tabIds.has(p.tab) && p.cwd)?.cwd;
+        const dir = String(live ?? s.folder ?? "").replace(/\\/g, "/");
+        if (!dir) return;
+        try {
+          const r = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"], { cwd: dir, on: s.machine, timeout: 8_000 });
+          if (r.code !== 0) return;
+          const lines = r.stdout.trim().split("\n").filter(Boolean);
+          const common = lines[0] ?? "";
+          const top = lines[1] ?? "";
+          if (!common || !top) return;
+          const main = common.endsWith("/.git") ? common.slice(0, -5) : common;
+          const parts = main.split("/");
+          found.set(s.id, { main, name: parts.at(-1) === ".bare" ? parts.at(-2) : parts.at(-1), top, machine: s.machine ?? null });
+        } catch { /* not a repo or remote unavailable */ }
+      }));
+      this.repos = found;
+      this.repoReady = true;
+      this.repoLoading = false;
+      cx.notify();
+    });
+  }
+
+  groups() {
+    /** @type {Map<string, { key: string, name: string, mainId: string | null, spaces: any[] }>} */
+    const buckets = new Map();
+    const order = [];
+    for (const s of spaces()) {
+      const info = this.repoReady ? this.repos.get(s.id) : undefined;
+      const key = info ? `${info.machine ?? ""}::${info.main}` : `lone:${s.id}`;
+      if (!buckets.has(key)) {
+        buckets.set(key, { key, name: info?.name ?? s.name, mainId: null, spaces: [] });
+        order.push(key);
+      }
+      const b = buckets.get(key);
+      b.spaces.push(s);
+      if (info && info.top === info.main && !b.mainId) b.mainId = s.id;
+    }
+    return order.map((k) => {
+      const b = buckets.get(k);
+      const members = [...b.spaces].sort((x, y) => (x.id === b.mainId ? -1 : y.id === b.mainId ? 1 : 0));
+      return { key: b.key, name: b.name, mainId: b.mainId, spaces: members };
+    });
+  }
+
+  isExpanded(group) {
+    if (this.toggled.has(group.key)) return this.toggled.get(group.key);
+    return group.spaces.some((s) => s.active);
+  }
+
+  destMap() {
+    return new Map(this.destinations().dests.map((d) => [d.key, d]));
+  }
+
+  spacePlace(s, allPanes) {
+    const tabIds = new Set((s.tabs ?? []).map((t) => t.id));
+    const live = allPanes.find((p) => tabIds.has(p.tab) && p.cwd)?.cwd;
+    return String(live ?? s.folder ?? "").replace(/\\/g, "/");
+  }
+
+  spaceLabel(s, grouped, folderPath) {
+    if (!grouped) return s.name;
+    const base = String(folderPath ?? "").split("/").filter(Boolean).at(-1);
+    return s.named ? s.name : (s.branch || base || s.name);
+  }
+
+  destinations() {
+    const allSpaces = spaces();
+    const allPanes = panes();
+    const allAgents = agents();
+    const agentTabs = new Set(allAgents.map((a) => a.tab));
+    const groups = this.groups();
+    const dests = [];
+    const dupNames = new Map();
+    for (const s of allSpaces) dupNames.set(s.name, (dupNames.get(s.name) ?? 0) + 1);
+
+    const spaceDestOf = (s, g) => {
+      const grouped = g.spaces.length > 1;
+      const folderPath = this.spacePlace(s, allPanes);
+      const label = this.spaceLabel(s, grouped, folderPath);
+      const branch = s.branch ?? null;
+      const folder = tilde(folderPath, this.userHome);
+      const parts = [];
+      if (grouped && g.name && g.name.toLowerCase() !== label.toLowerCase()) parts.push(g.name);
+      if (branch && branch.toLowerCase() !== label.toLowerCase()) parts.push(branch);
+      if (s.machine) parts.push(s.machine);
+      if ((dupNames.get(s.name) ?? 0) > 1) parts.push(folder);
+      const sub = [...new Set(parts.filter(Boolean))].join(" · ");
+      const crumb = grouped && g.name && g.name.toLowerCase() !== label.toLowerCase() ? `${g.name} › ${label}` : (grouped ? label : s.name);
+      const fields = [
+        { text: label, weight: 2.2 },
+        { text: s.name, weight: 1.9 },
+        { text: crumb, weight: 1.9 },
+        { text: branch ?? "", weight: 1.5 },
+        { text: grouped ? g.name : "", weight: 1.4 },
+        { text: s.folder ?? "", weight: 1.0 },
+        { text: folderPath, weight: 1.0 },
+        { text: folder, weight: 1.0 },
+        { text: s.machine ?? "", weight: 0.8 },
+        { text: grouped ? "worktree space" : "space", weight: 0.7 },
+        { text: grouped && s.id === g.mainId ? "main checkout" : "", weight: 0.7 },
+      ];
+      return {
+        key: `space:${s.id}`,
+        kind: "space",
+        s, g, label, sub, crumb, folder, folderPath, branch, grouped,
+        main: grouped && s.id === g.mainId,
+        active: Boolean(s.active),
+        status: s.status ?? null,
+        fields,
+      };
+    };
+
+    for (const g of groups) {
+      const grouped = g.spaces.length > 1;
+      for (const s of g.spaces) {
+        const sd = spaceDestOf(s, g);
+        dests.push(sd);
+        const spaceCrumb = sd.crumb;
+        for (const tab of s.tabs ?? []) {
+          if (agentTabs.has(tab.id)) continue;
+          const mine = allPanes.filter((p) => p.tab === tab.id);
+          const whoList = [...new Set(mine.map((p) => p.mod ?? p.program?.name ?? "shell"))];
+          const who = whoList.join(" · ");
+          const numeric = !tab.named && /^\d+$/.test(tab.name);
+          const label = numeric ? (who ? `${tab.name} · ${who}` : `Tab ${tab.name}`) : tab.name;
+          const parts = [spaceCrumb];
+          if (!numeric && who) parts.push(who);
+          const fields = [
+            { text: label, weight: 2.2 },
+            { text: tab.name, weight: 1.9 },
+            { text: who, weight: 1.6 },
+            { text: spaceCrumb, weight: 1.5 },
+            { text: s.name, weight: 1.3 },
+            { text: s.branch ?? "", weight: 1.1 },
+            { text: s.folder ?? "", weight: 0.9 },
+            { text: sd.folderPath, weight: 0.9 },
+            { text: sd.folder, weight: 0.9 },
+            { text: s.machine ?? "", weight: 0.8 },
+            { text: "tab", weight: 0.7 },
+          ];
+          dests.push({
+            key: `tab:${tab.id}`,
+            kind: "tab",
+            s, g, tab, label,
+            sub: parts.join(" · "),
+            crumb: `${spaceCrumb} › ${label}`,
+            spaceCrumb,
+            folder: sd.folder,
+            who,
+            active: Boolean(s.active && tab.active),
+            status: tab.status ?? null,
+            fields,
+          });
+        }
+        for (const a of allAgents.filter((a) => a.space === s.id)) {
+          const tab = (s.tabs ?? []).find((t) => t.id === a.tab);
+          const numericTab = a.tab_name && /^\d+$/.test(a.tab_name) && !tab?.named;
+          const tabTitle = numericTab ? "" : (a.tab_name ?? "");
+          const title = cleanTitle(a.title);
+          const prog = a.program?.name ?? a.app ?? "";
+          const label = title || prog || "Agent";
+          const loc = [spaceCrumb, ...(tabTitle ? [tabTitle] : [])].join(" › ");
+          const subParts = [loc];
+          if (prog && !label.toLowerCase().includes(prog.toLowerCase())) subParts.push(prog);
+          const status = a.status ?? null;
+          const fields = [
+            { text: label, weight: 2.2 },
+            { text: a.title ?? "", weight: 1.9 },
+            { text: prog, weight: 1.7 },
+            { text: a.app ?? "", weight: 1.4 },
+            { text: tabTitle, weight: 1.4 },
+            { text: a.tab_name ?? "", weight: 1.3 },
+            { text: loc, weight: 1.4 },
+            { text: s.name, weight: 1.3 },
+            { text: s.branch ?? "", weight: 1.1 },
+            { text: s.folder ?? "", weight: 0.9 },
+            { text: sd.folderPath, weight: 0.9 },
+            { text: sd.folder, weight: 0.9 },
+            { text: s.machine ?? "", weight: 0.8 },
+            { text: status ?? "", weight: 0.8 },
+            { text: WORDS[status ?? ""] ?? "", weight: 0.8 },
+            { text: "agent", weight: 0.7 },
+          ];
+          dests.push({
+            key: `agent:${a.address}`,
+            kind: "agent",
+            s, g, tab, agent: a, label,
+            sub: subParts.join(" · "),
+            crumb: `${loc} › ${label}`,
+            spaceCrumb,
+            folder: sd.folder,
+            active: Boolean(a.focused),
+            status,
+            fields,
+          });
+        }
+      }
+    }
+
+    const actions = [
+      { key: "action:new-tab", type: "new-tab", label: "New tab", sub: "in the active space", fields: [{ text: "new tab", weight: 2.2 }, { text: "tab create", weight: 1.0 }] },
+      { key: "action:new-space", type: "new-space", machine: null, label: "New space", sub: "on this computer", fields: [{ text: "new space", weight: 2.2 }, { text: "space create here", weight: 1.0 }] },
+      ...this.machines.map((m) => ({
+        key: `action:new-space:${m}`, type: "new-space", machine: m,
+        label: `New space on ${m}`, sub: "remote machine",
+        fields: [{ text: `new space on ${m}`, weight: 2.2 }, { text: `space create ${m}`, weight: 1.0 }],
+      })),
+    ];
+    return { dests, actions, groups };
+  }
+
+  resolvedPins(destMap) {
+    const out = [];
+    for (const p of this.pins) {
+      const dest = destMap.get(p.key);
+      if (!dest) continue;
+      dest.pinSlot = p.slot;
+      out.push({ slot: p.slot, dest });
+    }
+    return out.sort((a, b) => a.slot - b.slot);
+  }
+
+  computeRows() {
+    const data = this.destinations();
+    const destMap = new Map(data.dests.map((d) => [d.key, d]));
+    const pins = this.resolvedPins(destMap);
+    const pinKeys = new Set(pins.map((p) => p.dest.key));
+    const query = this.query.trim();
+
+    const destRow = (dest) => ({ key: dest.key, rowType: "dest", dest, pinSlot: dest.pinSlot ?? null });
+    const actionRow = (action) => ({ key: action.key, rowType: "action", action });
+    const header = (label, n) => ({ key: `header:${n}:${label}`, rowType: "header", label });
+
+    if (!query) {
+      const rows = [];
+      let headerN = 0;
+      if (pins.length) {
+        rows.push(header("Pinned", headerN++));
+        for (const p of pins) rows.push(destRow(p.dest));
+      }
+      const recents = [];
+      const seen = new Set();
+      for (const key of this.recents) {
+        if (seen.has(key) || pinKeys.has(key)) continue;
+        seen.add(key);
+        const d = destMap.get(key);
+        if (!d) continue;
+        recents.push(d);
+        if (recents.length >= MAX_RECENTS) break;
+      }
+      if (recents.length) {
+        rows.push(header("Recent", headerN++));
+        for (const d of recents) rows.push(destRow(d));
+      }
+      const hidden = new Set([...pinKeys, ...recents.map((d) => d.key)]);
+      const spaceRows = [];
+      let spaceHeaderN = 0;
+      for (const g of data.groups) {
+        const visible = g.spaces.filter((s) => {
+          const d = destMap.get(`space:${s.id}`);
+          return d && !hidden.has(d.key);
+        });
+        if (!visible.length) continue;
+        if (g.spaces.length > 1) {
+          const expanded = this.isExpanded(g);
+          spaceRows.push({
+            key: `repo:${g.key}`, rowType: "repo", g,
+            label: g.name, count: visible.length, expanded,
+            active: visible.some((s) => s.active),
+          });
+          if (expanded) for (const s of visible) spaceRows.push(destRow(destMap.get(`space:${s.id}`)));
+        } else {
+          const d = destMap.get(`space:${visible[0].id}`);
+          if (d) spaceRows.push(destRow(d));
+        }
+      }
+      if (spaceRows.length) {
+        rows.push(header("Spaces", headerN++));
+        for (const r of spaceRows) rows.push(r);
+      }
+      if (data.actions.length) {
+        rows.push(header("Actions", headerN++));
+        for (const a of data.actions) rows.push(actionRow(a));
+      }
+      return { rows, destMap, data, query };
+    }
+
+    const scored = [];
+    for (const d of data.dests) {
+      let score = scoreFields(d.fields, query);
+      if (score === null) continue;
+      if (d.pinSlot) score += 260;
+      if (this.recents.includes(d.key)) score += 40;
+      if (d.active) score += 20;
+      scored.push({ row: destRow(d), score, label: d.label, kind: d.kind });
+    }
+    for (const a of data.actions) {
+      const score = scoreFields(a.fields, query);
+      if (score === null) continue;
+      scored.push({ row: actionRow(a), score, label: a.label, kind: "action" });
+    }
+    scored.sort((a, b) => b.score - a.score || byName(a.label, b.label));
+    return {
+      rows: scored.map((s) => s.row), destMap, data, query,
+      resultCount: scored.length, totalCount: data.dests.length + data.actions.length,
+    };
+  }
+
+  model() {
+    const computed = this.computeRows();
+    const selectable = computed.rows.filter((r) => r.rowType !== "header");
+    let at = -1;
+    if (this.pendingSelectKey) {
+      at = selectable.findIndex((r) => r.key === this.pendingSelectKey);
+      this.pendingSelectKey = null;
+    }
+    if (at < 0 && this.preferTop) {
+      at = 0;
+      this.preferTop = false;
+    }
+    if (at < 0 && this.selKey) at = selectable.findIndex((r) => r.key === this.selKey);
+    if (at < 0) {
+      const active = this.activeKey();
+      at = active ? selectable.findIndex((r) => r.key === active) : -1;
+      // The browse view lists spaces, not tabs or agents, so fall back to the
+      // active space when the exact active destination is not a row here.
+      if (at < 0) {
+        const activeSpace = spaces().find((s) => s.active);
+        if (activeSpace) at = selectable.findIndex((r) => r.key === `space:${activeSpace.id}`);
+      }
+    }
+    if (at < 0) at = 0;
+    if (!selectable.length) at = 0;
+    else at = Math.max(0, Math.min(at, selectable.length - 1));
+    this.at = at;
+    const selected = selectable[at] ?? null;
+    this.selKey = selected?.key ?? null;
+    return { ...computed, selectable, at, selected };
+  }
+
+  activeKey() {
+    const activeSpace = spaces().find((s) => s.active);
+    if (!activeSpace) return null;
+    const focused = agents().find((a) => a.focused);
+    if (focused && focused.space === activeSpace.id) return `agent:${focused.address}`;
+    const tab = (activeSpace.tabs ?? []).find((t) => t.active);
+    if (tab) {
+      const ags = agents().filter((a) => a.tab === tab.id);
+      if (ags.length) {
+        const focusedInTab = ags.find((a) => a.focused) ?? ags[0];
+        return `agent:${focusedInTab.address}`;
+      }
+      return `tab:${tab.id}`;
+    }
+    return `space:${activeSpace.id}`;
+  }
+
+  selectedDest(m) {
+    const row = m?.selected;
+    return row?.rowType === "dest" ? row.dest : null;
+  }
+
+  move(delta, cx) {
+    const m = this.model();
+    if (!m.selectable.length) return;
+    const at = ((this.at ?? 0) + delta + m.selectable.length) % m.selectable.length;
+    this.selKey = m.selectable[at]?.key ?? null;
+    this.preferTop = false;
+    this.reveal = true;
+    this.note = "";
+    this.ensureSnapshot(this.selectedDest(this.model()), cx);
+    cx.notify();
+  }
+
+  activateRow(row, cx) {
+    if (!row) return;
+    if (row.rowType === "repo") {
+      const expanded = this.isExpanded(row.g);
+      this.toggled.set(row.g.key, !expanded);
+      this.pendingSelectKey = row.key;
+      this.input.focus();
+      this.note = "";
+      cx.notify();
+      return;
+    }
+    if (row.rowType === "action") {
+      this.performAction(row.action, cx);
+      return;
+    }
+    if (row.rowType === "dest") this.jump(row.dest, cx);
+  }
+
+  performAction(action, cx) {
+    this.leaving = true;
+    this.close();
+    if (action.type === "new-tab") run("tab.new");
+    else if (action.type === "new-space") run("space.new", { machine: action.machine ?? "" });
+  }
+
+  jump(dest, cx) {
+    if (!dest || this.leaving) return;
+    this.leaving = true;
+    this.recents = [dest.key, ...this.recents.filter((k) => k !== dest.key)].slice(0, RECENT_HISTORY);
+    const text = this.storeText();
+    cx.spawn(async (cx) => {
+      await saveStoreText(text);
+      this.close();
+      if (dest.kind === "space") run("space.select", { id: dest.s.id });
+      else if (dest.kind === "tab") run("tab.select", { id: dest.tab.id });
+      else if (dest.kind === "agent") run("agent.focus", { terminal: dest.agent.address });
+    });
+  }
+
+  togglePin(cx) {
+    const m = this.model();
+    const row = m.selected;
+    if (!row || row.rowType !== "dest") {
+      this.note = "Select a space, tab or agent to pin";
+      cx.notify();
+      return;
+    }
+    const dest = row.dest;
+    const existing = this.pins.findIndex((p) => p.key === dest.key);
+    if (existing >= 0) {
+      this.pins.splice(existing, 1);
+      this.note = "Unpinned";
+    } else {
+      const used = new Set(this.pins.map((p) => p.slot));
+      let slot = 1;
+      while (slot <= MAX_PINS && used.has(slot)) slot++;
+      if (slot > MAX_PINS) {
+        this.note = "All 9 pin slots are full — unpin one first";
+        cx.notify();
+        return;
+      }
+      this.pins.push({ slot, key: dest.key, kind: dest.kind, label: dest.label });
+      this.pins.sort((a, b) => a.slot - b.slot);
+      this.note = `Pinned · ${slot}`;
+    }
+    this.pendingSelectKey = dest.key;
+    this.reveal = true;
+    this.persist(cx);
+    this.input.focus();
+    cx.notify();
+  }
+
+  closeSelectedTab(cx) {
+    const m = this.model();
+    const row = m.selected;
+    if (!row || row.rowType !== "dest") return;
+    const dest = row.dest;
+    const tabId = dest.kind === "tab" ? dest.tab.id : dest.kind === "agent" ? dest.agent.tab : null;
+    if (!tabId) {
+      this.note = "Select a tab or agent to close its tab";
+      cx.notify();
+      return;
+    }
+    this.note = "Closed tab";
+    run("tab.close", { id: tabId, confirmed: true });
+    cx.stop_propagation();
+    cx.timer.after(150, () => {
+      if (!this.closed) {
+        try { this.input.focus(); } catch { /* popup closed */ }
+      }
+    });
+    cx.notify();
+  }
+
+  key(e, cx) {
+    if (this.closed) return;
+    const m = e.modifiers ?? {};
+    const k = e.key;
+    if (m.control && !m.alt && !m.platform) {
+      if (k === "p" || k === "P") { this.togglePin(cx); cx.stop_propagation(); return; }
+      if (k === "d" || k === "D") { this.closeSelectedTab(cx); cx.stop_propagation(); return; }
+    }
+    if (k === "down") { this.move(1, cx); cx.stop_propagation(); return; }
+    if (k === "up") { this.move(-1, cx); cx.stop_propagation(); return; }
+    if (k === "escape") { cx.stop_propagation(); this.close(); return; }
+  }
+
+  ensureSnapshot(dest, cx) {
+    const key = dest?.key ?? null;
+    if (this.snapKey === key) return;
+    this.snapKey = key;
+    this.snapSeq++;
+    const seq = this.snapSeq;
+    this.snap = { key, loading: false, lines: [] };
+    if (!dest || checking()) return;
+    const term = terminalForDest(dest);
+    if (!term) return;
+    this.snap = { key, loading: true, lines: [] };
+    try {
+      const meta = terminalRows(term, 0, 1);
+      if (meta && typeof meta.total === "number") {
+        const count = 60;
+        const start = Math.max(0, meta.total - count);
+        const res = terminalRows(term, start, count);
+        if (res?.rows?.length) {
+          const lines = cleanLines(res.rows.map((r) => (r.cells ?? []).map((c) => c.text ?? "").join("")));
+          this.snap = { key, loading: false, lines };
+          return;
+        }
+      }
+    } catch { /* fall back to hc read */ }
+    cx.spawn(async (cx) => {
+      try {
+        const r = await hc(["read", term, "--lines", "40"]);
+        if (this.snapSeq !== seq) return;
+        if (r.code === 0) {
+          this.snap = { key, loading: false, lines: cleanLines((r.stdout ?? "").split("\n")) };
+        } else {
+          this.snap = { key, loading: false, lines: [] };
+        }
+      } catch {
+        if (this.snapSeq === seq) this.snap = { key, loading: false, lines: [] };
+      }
+      cx.notify();
+    });
+  }
+
+  // ---- rendering helpers ----
+
+  statusGlyph(t, status) {
+    if (status === "working") {
+      return h_flex().w(14).flex_none().justify_center().text_color(t.working).child(div().frames(SPIN, 90).child(SPIN[0]));
+    }
+    const glyph = status === "idle" ? "○" : status ? "●" : "·";
+    return h_flex().w(14).flex_none().justify_center().text_color(t[status ?? ""] ?? t.dim).child(glyph);
+  }
+
+  spaceAvatarEl(t, s) {
+    const color = spaceColor(t, s);
+    return h_flex().size(18).flex_none().rounded(5).bg(color).items_center().justify_center()
+      .text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(s.name));
+  }
+
+  rowShell(t, row, selected, onActivate) {
+    return h_flex().id(`jump-${row.key}`).w_full().flex_none().h(ROW_H).px(10).gap(8).items_center()
+      .rounded(6).border_l_2().border_color(selected ? t.accent : t.popover)
+      .cursor_pointer().text_size(12.5)
+      .when(selected, (el) => el.bg(t.selected))
+      .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
+      .on_click((_e, cx) => onActivate(row, cx));
+  }
+
+  destRowEl(t, row, selected, cx) {
+    const d = row.dest;
+    let lead;
+    if (row.pinSlot) {
+      lead = h_flex().w(18).h(18).flex_none().rounded(5).bg(t.raised).border_1().border_color(selected ? t.accent : t.border)
+        .items_center().justify_center().text_size(10.5).font_semibold().text_color(t.accent).child(String(row.pinSlot));
+    } else if (d.kind === "space") {
+      lead = this.spaceAvatarEl(t, d.s);
+    } else if (d.kind === "agent") {
+      lead = this.statusGlyph(t, d.status);
+    } else {
+      lead = h_flex().w(18).flex_none().justify_center().text_color(t.dim).child("▭");
+    }
+    const trailStatus = d.kind === "space" || d.kind === "tab" ? d.status : null;
+    return this.rowShell(t, row, selected, (r, cx2) => this.activateRow(r, cx2))
+      .child(lead)
+      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).when(d.active || selected, (el) => el.font_semibold()).child(d.label))
+      .when(!!d.sub, (el) => el.child(div().flex_none().max_w("48%").truncate().text_size(11).text_color(t.dim).child(d.sub)))
+      .when(d.active, (el) => el.child(div().w(5).h(5).flex_none().rounded(3).bg(t.accent)))
+      .when(!!trailStatus, (el) => el.child(this.statusGlyph(t, trailStatus)));
+  }
+
+  repoRowEl(t, row, selected, cx) {
+    return this.rowShell(t, row, selected, (r, cx2) => this.activateRow(r, cx2))
+      .child(h_flex().w(18).flex_none().justify_center().text_color(t.dim).child(row.expanded ? "▾" : "▸"))
+      .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).child(row.label))
+      .when(row.active, (el) => el.child(div().w(5).h(5).flex_none().rounded(3).bg(t.accent)))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(`${row.count} space${row.count === 1 ? "" : "s"}`));
+  }
+
+  actionRowEl(t, row, selected, cx) {
+    return this.rowShell(t, row, selected, (r, cx2) => this.activateRow(r, cx2))
+      .child(h_flex().w(18).flex_none().justify_center().text_color(t.dim).child("+"))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(row.action.label))
+      .when(!!row.action.sub, (el) => el.child(div().flex_none().max_w("48%").truncate().text_size(11).text_color(t.dim).child(row.action.sub)));
+  }
+
+  headerRowEl(t, row) {
+    return v_flex().id(`jump-${row.key}`).w_full().flex_none().h(HEAD_H).px(10).justify_center()
+      .text_size(10.5).font_semibold().text_color(t.dim)
+      .child(row.label.toUpperCase());
+  }
+
+  metaRow(t, label, value) {
+    if (!value) return null;
+    return h_flex().flex_none().gap(8).items_start().text_size(11.5)
+      .child(div().w(58).flex_none().text_color(t.dim).child(label))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(value));
+  }
+
+  previewPane(t, m, width) {
+    const row = m.selected;
+    const dest = row?.rowType === "dest" ? row.dest : null;
+    const title = (s) => div().flex_none().truncate().text_size(14).font_semibold().text_color(t.foreground).child(s);
+    const dim = (s, size = 11.5) => div().truncate().text_size(size).text_color(t.dim).child(s);
+    const section = (name) => div().flex_none().pt(2).text_size(10.5).font_semibold().text_color(t.dim).child(name.toUpperCase());
+    const listLine = (left, right, status) => h_flex().flex_none().gap(6).items_center().text_size(11.5)
+      .when(!!status, (el) => el.child(this.statusGlyph(t, status)))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(left))
+      .when(!!right, (el) => el.child(div().flex_none().max_w("45%").truncate().text_size(10.5).text_color(t.dim).child(right)));
+
+    const children = [];
+    if (!row) {
+      children.push(dim("Nothing selected"));
+    } else if (row.rowType === "repo") {
+      const g = row.g;
+      children.push(section("Repository"));
+      children.push(title(g.name));
+      children.push(dim(`${g.spaces.length} space${g.spaces.length === 1 ? "" : "s"}`, 11));
+      children.push(div().h(1).flex_none().bg(t.border).my(4));
+      for (const s of g.spaces.slice(0, 10)) {
+        const sd = m.destMap.get(`space:${s.id}`);
+        if (sd) children.push(listLine(sd.label, s.branch && s.branch !== sd.label ? s.branch : sd.folder, s.status));
+      }
+      if (g.spaces.length > 10) children.push(dim(`+${g.spaces.length - 10} more`, 11));
+    } else if (row.rowType === "action") {
+      const a = row.action;
+      children.push(section("Action"));
+      children.push(title(a.label));
+      children.push(dim(a.type === "new-tab" ? "Open a new tab in the active space." : (a.machine ? `Create a new space on ${a.machine} with its first terminal.` : "Create a new space with its first terminal.")));
+    } else if (dest) {
+      const meta = (label, value) => this.metaRow(t, label, value);
+      const statusLine = (...bits) => {
+        const out = bits.filter(Boolean);
+        return out.length ? dim(out.join(" · "), 11) : null;
+      };
+      if (dest.kind === "space") {
+        const s = dest.s;
+        children.push(section(dest.grouped ? (dest.main ? "Main checkout space" : "Worktree space") : "Space"));
+        children.push(title(dest.crumb));
+        const sub = statusLine(dest.status ? (WORDS[dest.status] ?? dest.status) : "", dest.active ? "active" : "");
+        if (sub) children.push(sub);
+        children.push(div().h(1).flex_none().bg(t.border).my(4));
+        const sameLabel = (v) => String(v ?? "").toLowerCase() === dest.label.toLowerCase();
+        for (const r of [
+          meta("Folder", dest.folder),
+          meta("Branch", sameLabel(dest.branch) ? "" : dest.branch),
+          meta("Space", dest.grouped && !sameLabel(s.name) ? s.name : ""),
+          meta("Machine", s.machine ?? ""),
+        ]) if (r) children.push(r);
+        const tabs = s.tabs ?? [];
+        if (tabs.length) {
+          children.push(section("Tabs"));
+          for (const tab of tabs.slice(0, 8)) {
+            const ps = panes().filter((p) => p.tab === tab.id);
+            const who = [...new Set(ps.map((p) => p.mod ?? p.program?.name ?? "shell"))].join(" · ");
+            const numeric = !tab.named && /^\d+$/.test(tab.name);
+            children.push(listLine(numeric && who ? who : tab.name, numeric && who ? "" : who, tab.status ?? null));
+          }
+          if (tabs.length > 8) children.push(dim(`+${tabs.length - 8} more tabs`, 11));
+        }
+        const ags = agents().filter((a) => a.space === s.id);
+        if (ags.length) {
+          children.push(section("Agents"));
+          for (const a of ags.slice(0, 8)) {
+            const label = cleanTitle(a.title) || a.program?.name || "Agent";
+            children.push(listLine(label, a.program?.name && a.program.name !== label ? a.program.name : "", a.status));
+          }
+          if (ags.length > 8) children.push(dim(`+${ags.length - 8} more agents`, 11));
+        }
+      } else if (dest.kind === "tab") {
+        const tab = dest.tab;
+        children.push(section("Tab"));
+        children.push(title(dest.crumb));
+        const sub = statusLine(dest.status ? (WORDS[dest.status] ?? dest.status) : "", dest.active ? "active" : "");
+        if (sub) children.push(sub);
+        children.push(div().h(1).flex_none().bg(t.border).my(4));
+        const ps = panes().filter((p) => p.tab === tab.id);
+        for (const r of [
+          meta("Space", dest.spaceCrumb),
+          meta("Folder", dest.folder),
+          meta("Branch", dest.s.branch ?? ""),
+          meta("Panes", ps.map((p) => p.name || p.program?.name || p.mod || "shell").join(" · ")),
+        ]) if (r) children.push(r);
+      } else if (dest.kind === "agent") {
+        const a = dest.agent;
+        children.push(section("Agent"));
+        children.push(title(dest.label));
+        const sub = statusLine(WORDS[a.status ?? ""] ?? a.status ?? "", dest.active ? "active" : "");
+        if (sub) children.push(sub);
+        children.push(div().h(1).flex_none().bg(t.border).my(4));
+        for (const r of [
+          meta("Space", dest.spaceCrumb),
+          meta("Program", a.program?.name ?? a.app ?? ""),
+          meta("Tab", a.tab_name ?? ""),
+          meta("Terminal", a.address),
+        ]) if (r) children.push(r);
+      }
+
+      const snap = this.snap;
+      children.push(div().h(1).flex_none().bg(t.border).my(4));
+      if (snap.key === dest.key && snap.loading) {
+        children.push(dim("Loading output…"));
+      } else if (snap.key === dest.key && snap.lines.length) {
+        const lines = snap.lines.slice(-26);
+        children.push(v_flex().flex_1().min_h(0).overflow_hidden().gap(0)
+          .font_family(settings().font_family ?? "JetBrains Mono").text_size(10.5)
+          .children(lines.map((line) => div().flex_none().truncate().whitespace_nowrap().text_color(t.muted).child(line || " "))));
+      } else {
+        children.push(dim("No terminal output", 11));
+      }
+    }
+
+    return v_flex().w(width).flex_none().h_full().min_h(0).border_l_1().border_color(t.border)
+      .px(14).py(12).gap(4).overflow_hidden().children(children);
+  }
+
+  render(cx) {
+    if (this.repoReady && !this.repoLoading && this.repoSig() !== this.repoSeen) this.loadRepos(cx);
+    const t = theme();
+    const m = this.model();
+    const dest = this.selectedDest(m);
+    const selectedKey = m.selected?.key ?? null;
+    if (selectedKey !== this.lastSelectedKey) {
+      this.lastSelectedKey = selectedKey;
+      this.reveal = true;
+    }
+    this.ensureSnapshot(dest, cx);
+
+    const kids = [];
+    const kidIndex = new Map();
+    let selectedKid = -1;
+    m.rows.forEach((row, i) => {
+      const sel = m.selected && row.key === m.selected.key && row.rowType !== "header";
+      kidIndex.set(row.key, kids.length);
+      if (sel) selectedKid = kids.length;
+      if (row.rowType === "header") kids.push(this.headerRowEl(t, row));
+      else if (row.rowType === "repo") kids.push(this.repoRowEl(t, row, sel, cx));
+      else if (row.rowType === "action") kids.push(this.actionRowEl(t, row, sel, cx));
+      else kids.push(this.destRowEl(t, row, sel, cx));
+    });
+
+    if (this.reveal && selectedKid >= 0) {
+      this.scroll.scroll_to_item(selectedKid);
+      this.reveal = false;
+    }
+
+    const size = panelSize();
+    const previewW = Math.min(470, Math.max(300, Math.floor(size.w * 0.36)));
+    const listArea = v_flex().flex_1().min_w(0).min_h(0).h_full().relative()
+      .when(m.rows.length === 0, (el) => el.child(
+        v_flex().size_full().items_center().justify_center().text_size(12).text_color(t.dim).child("No matches")
+      ))
+      .when(m.rows.length > 0, (el) => el.child(
+        v_flex().id("jump-list").size_full().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).gap(2).children(kids)
+      ));
+
+    const countText = m.query
+      ? `${m.resultCount ?? 0} / ${m.totalCount ?? 0}`
+      : `${spaces().length} spaces · ${agents().length} agents`;
+
+    const footer = this.note
+      ? h_flex().flex_none().h(FOOT_H).px(12).gap(8).items_center().border_t_1().border_color(t.border).text_size(11).text_color(t.accent).child(this.note)
+      : h_flex().flex_none().h(FOOT_H).px(12).gap(14).items_center().border_t_1().border_color(t.border).text_size(11)
+        .child(hint(t, "↑↓", "move"))
+        .child(hint(t, "↵", "jump"))
+        .child(hint(t, "^p", "pin"))
+        .when(!m.query && this.pins.length > 0, (el) => el.child(hint(t, "1–9", "pinned")))
+        .child(hint(t, "^d", "close tab"))
+        .child(hint(t, "esc", "close"));
+
+    const panel = v_flex().id("jump").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
+      .w(size.w).h(size.h).min_h(0).rounded(12).overflow_hidden()
+      .bg(t.popover).border_1().border_color(t.border).text_size(13)
+      .child(
+        h_flex().flex_none().h(PROMPT_H).px(12).gap(8).items_center().border_b_1().border_color(t.border)
+          .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none().text_color(t.dim))
+          .child(Input.new(this.input).flex_1().h_full().text_size(14).text_color(t.foreground))
+          .child(div().flex_none().text_size(11).text_color(t.dim).child(countText))
+      )
+      .child(
+        h_flex().flex_1().min_h(0).items_start()
+          .child(listArea)
+          .child(this.previewPane(t, m, previewW))
+      )
+      .child(footer);
+
+    return h_flex().size_full().justify_center().items_start().child(panel);
+  }
+}

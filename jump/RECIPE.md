@@ -1,0 +1,189 @@
+# Jump
+
+A fast Telescope-style switcher for everything in Herdr: spaces, git
+worktrees, tabs, agents and the programs, branches, folders and machines
+they live on. The prompt is at the top, results are one flat filtered list,
+and a preview pane shows context plus a text snapshot of the terminal.
+
+![Jump](preview.png)
+
+## What you see
+
+A popup over the layout (`mod.json`: `kind: "popup"`, `at: "top"`,
+`offset: 28`, `width: 0.92`, `height: 0.86`, `frame: "none"`). The mod paints
+its own rounded 12 px panel, sized from `window.viewport_size()` (92% × 86%,
+clamped to 760×460 … 1480×1020; 1120×700 when no window is readable), with
+popover background, 1 px border and theme text.
+
+- **Prompt bar**, 48 px at the top: search icon from
+  `mods/workspace-chrome/search.svg`, a single-line text input
+  (`Jump to space, worktree, tab or agent…`), and a right-aligned count.
+  Empty prompt: `N spaces · M agents`. Searching: `results / total` where
+  total includes action rows.
+- **Body**: a scrollable result list on the left and a preview pane on the
+  right (36% of the panel width, 300–470 px). Rows are 30 px, section
+  headers 26 px, selected row background with an accent left border (2 px),
+  no selection bar on headers.
+- **Footer**, 34 px: `↑↓ move · ↵ jump · ^p pin · ^d close tab · esc close`,
+  plus `1–9 pinned` when pins exist and the prompt is empty. Feedback notes
+  replace the hints briefly: `Pinned · 1`, `Unpinned`, `Closed tab`, pin
+  errors, store write errors.
+
+Browse (empty prompt) has these sections in order:
+
+1. **Pinned** — resolved pins sorted by slot, each with a digit badge 1–9.
+2. **Recent** — up to six resolved recent destinations, newest first,
+   excluding anything already pinned; duplicate/unresolved keys are skipped.
+3. **Spaces** — only spaces, never the full tab/agent dump. Worktree spaces
+   of one repo sit under a compact repo row (`▾ .dotfiles   2 spaces`); the
+   main checkout comes first, unnamed checkouts are labelled by branch
+   (falling back to folder basename), named ones keep their name. Repo rows
+   start expanded when any visible member is active and toggle on Enter or
+   click. Lone spaces are plain rows. Spaces already shown as Pinned/Recent
+   are hidden here; a repo group's count is its visible members.
+4. **Actions** — `New tab` (active space), `New space` (this computer), and
+   `New space on <machine>` for each connected, non-temporary machine.
+
+Typing switches to a flat search list: every destination and action scored
+against the query, sorted best-first, with no section headers or grouping.
+Arrow keys wrap. `Enter` on a repo row toggles it; on an action runs it; on
+a destination jumps and closes. Clicking a row does the same.
+
+## How it behaves
+
+- **Search fields**: for spaces/worktrees — label, space name, breadcrumb
+  (`repo › branch`), branch, repo group name, space folder, live pane cwd,
+  `~`-folded folder, machine, `space`/`worktree space`, `main checkout`.
+  For tabs — label (`1 · fish` for unnamed numeric tabs, the tab name for
+  named tabs), tab name, running program/mod, breadcrumb, space name,
+  branch, folders, machine. For agents — cleaned title, raw title, program,
+  app, tab name, location breadcrumb, space fields, machine, status and its
+  word (`working`, `needs you`, `finished`, `idle`). Actions carry their
+  label plus create keywords and machine. Multi-word queries match tokens
+  independently across fields.
+- **Scoring**: exact match 1000, prefix match `820 - length`, substring
+  (`560 + boundary bonus - position penalty - length`) or a fuzzy
+  subsequence score with adjacency bonuses and gap/leading penalties (drops
+  below 10). Field weights: label 2.2, space/tab name 1.9, program 1.6–1.7,
+  branch/crumb 1.4–1.5, group/space 1.3–1.4, folders 0.9–1.0, machine 0.8,
+  status/markers 0.7–0.8. Search boosts pinned +260, recent +40, active +20.
+  Ties sort by label. Actions score in the same pool.
+- **Selection**: tracked by destination/row key (`selKey`) rather than a
+  bare index, so async store/repo/machine loads and changing rows preserve
+  the selection. On open it prefers the exact focused agent/tab, then the
+  active space row. Typing selects the top result (`preferTop`); clearing
+  returns to the active destination. Changing query clears `selKey`.
+- **Pins**: `ctrl+p` toggles the selected destination. New pins take the
+  lowest free slot 1–9; existing pins keep their slot; unpin frees it. A
+  single digit `1`–`9` typed while the prompt is empty immediately jumps to
+  that slot (if the pin resolves); without a matching pin it filters as
+  normal text. Pins and recents persist in
+  `~/.config/herdr-app/jump.json` (`appHome()/jump.json`), schema:
+  `{"pins":[{"slot":1,"key":"space:<id>","kind":"space","label":"..."}],"recents":["space:<id>", ...]}`.
+  Dest keys are `space:<space id>`, `tab:<tab id>`, `agent:<agent address>`.
+  Loading validates integer slots 1–9, unique slot/key, string keys.
+- **Recents**: jumping records the destination key at the front, de-dupes
+  and keeps the latest 12; browse shows the first six that resolve and are
+  not pinned. Actions do not enter recents. Recents/pins for closed
+  destinations simply stay hidden; stale entries remain in the file.
+- **Jumping**: awaits the store write before closing (so the recent write is
+  not cancelled with the overlay), then runs `space.select {id}`,
+  `tab.select {id}` or `agent.focus {terminal}`. Actions close first, then
+  run `tab.new` or `space.new {machine}` (`""` for local).
+- **Close tab**: `ctrl+d` on a tab or agent row runs
+  `tab.close {id, confirmed: true}` and keeps the picker open; focus is
+  returned to the prompt after 150 ms. On any other row it shows a note
+  instead. The list updates live as the tab disappears.
+- **Preview**: metadata for the selected row — repo name/count/checkouts,
+  action description, space/worktree/tab/agent fields, space tabs/agents
+  lists, machine, terminal address, folder, branch, panes. Below a divider
+  it shows terminal text: `terminalRows(terminal, start, 60)` from the end
+  of retained history (clamped to the API's 128-row limit), stripping CSI
+  escapes and rendering up to 26 lines in the theme font; if no attached
+  view returns rows, `hc read <terminal> --lines 40` runs asynchronously.
+  Snapshots refresh when the selected destination key changes. For spaces
+  it picks the active tab's focused/first terminal; for tabs the focused or
+  first terminal; for agents the agent address. There is no live terminal
+  embed.
+- **Escape** closes immediately (also the app's default overlay behavior);
+  the footer always says `esc close`. That matches Telescope rather than
+  trying a clear-then-close two-stage escape. Arrow keys are the navigation
+  keys; `j`/`k` type into the filter like any other letter.
+
+## Built from
+
+- `mods/jump/main.js` (~1130 lines, a `View` subclass), `mods/jump/mod.json`
+  and `keys.json` (`global.ctrl-shift-k` → `mod.open:jump`).
+- Imports: `View`, `div`, `svg` from `gpui-kit`; `v_flex`, `h_flex`,
+  `InputState`, `Input`, `ScrollHandle` from `gpui-base`; `spaces`, `panes`,
+  `agents`, `run`, `props`, `closeOverlay`, `readTextFile`, `writeTextFile`,
+  `appHome`, `home`, `exec`, `hc`, `checking`, `theme`, `settings`, `shared`,
+  `setShared`, `terminalRows` from `herdr`. Uses the global
+  `window.viewport_size()` with a check-mode fallback.
+- Repo/worktree grouping: for each space, read its first pane cwd (falling
+  back to `space.folder`), normalize backslashes, run
+  `git rev-parse --path-format=absolute --git-common-dir --show-toplevel`
+  with `cwd` and `{on: space.machine, timeout: 8_000}`. Treat the first two
+  non-empty lines as common dir and top. If the common dir ends in `/.git`,
+  strip those 5 chars; otherwise it is a bare repo path (typically
+  `<project>/.bare`). Repo name is the last path segment, or its parent for
+  `.bare`. Group key is `${machine}::${main}` so same-named repos on
+  different machines stay separate; the main checkout is the member whose
+  top equals the common path. Reload signature includes space id, folder,
+  live pane cwd and branch.
+- Terminal snapshots: `terminalRows`/`hc read`, as above.
+- Storage: `readTextFile(appHome() + "/jump.json")` in `init`;
+  `writeTextFile(path, text, old)` for saves, retried up to 3 times on a
+  stale read and serialized through one promise queue so rapid pin toggles
+  land in order. `jump` awaits that write before closing. Nothing else is
+  read or written.
+- Shared state/assets: `shared("space.colors")`/`setShared` keep the same
+  per-space colors as the sidebar and picker; `theme()` for colors;
+  `settings().font_family` for the snapshot; the shipped
+  `mods/workspace-chrome/search.svg` icon.
+- App commands: `space.select`, `tab.select`, `agent.focus`, `tab.close`,
+  `tab.new`, `space.new`, plus overlay open/close. Programs: `git rev-parse`,
+  `hc machine ls --json`, `hc read`.
+- Disclosure: no network. Runs only the git and `hc` commands listed above;
+  reads/writes only `~/.config/herdr-app/jump.json`; references the shipped
+  `workspace-chrome/search.svg` asset and shared `space.colors`. No other
+  mods, files or art.
+
+## Watch out
+
+- The input's `change` event fires once with an empty value on open. Guard
+  `if (val === this.query) return` before resetting selection or the initial
+  active-row choice is lost and the first repo row takes over.
+- The root key handler and the text input share the keyboard: while the
+  prompt is focused, typing goes to `InputState`, while ↑/↓, Escape and
+  ctrl shortcuts are caught on the panel's `on_key_down` path (the input
+  itself was observed to consume Escape, so the footer says close).
+- A single digit is only a pin shortcut while the prompt was empty. Use the
+  previous query value to decide, and suppress `change` while clearing the
+  input before jumping; otherwise the next keystroke can re-enter the digit.
+- Persist and `close()` cannot run back-to-back in one task: closing the
+  popup cancels its tasks. Await the save (which retries on expected-content
+  conflicts) and then close and issue the app command.
+- Selection is keyed, not indexed. Async `loadStore`, repo and machine
+  reads can re-order rows; `pendingSelectKey` holds an explicit target
+  through a mutation (pin toggle, repo fold), while `selKey` holds the
+  user's row across data refreshes.
+- Repo rows count only visible members: pinned/recent spaces are removed
+  from Spaces. If every member is hidden the repo row disappears too.
+- `--path-format=absolute` needs git 2.31+. A bare repo's common dir does
+  not end in `/.git`, so do not require that suffix; only strip it when
+  present. Normalize Windows backslashes before comparisons and `~`
+  folding. A failed/unreachable remote git read just leaves that space
+  standalone.
+- `terminalRows` returns null without an attached view and reads are not
+  subscribed; fall back to `hc read` and refresh on selection changes.
+  Reading 60 rows is enough for the 26-line preview; never request more
+  than 128.
+- The panel is drawn inside `frame: "none"`; use `window.viewport_size()`
+  (with try/catch for check mode) rather than Herdr chrome so the preview
+  and list fit. Keep the popup border/background in the mod itself.
+- Parser/UI labels: unnamed worktrees show branch or folder basename;
+  unnamed numeric tabs show `<n> · <program>` so multiple tabs are
+  distinguishable; main checkout gets `main checkout` in fields/preview.
+- Checking mode reports one stranded `cx.timer.after` warning from the
+  focus/refocus timers; `herdr-app check mods/jump` still passes.
