@@ -235,6 +235,7 @@ export default class Jump extends View {
     this.reveal = true;
     this.note = "";
     this.viewMode = "spaces";
+    this.pendingAgentPins = new Map();
     this.durBucket = Math.floor(Date.now() / 20000);
     this.machines = [];
     this.machineRecords = new Map();
@@ -262,8 +263,9 @@ export default class Jump extends View {
       const val = this.input.value();
       if (val === this.query) return;
       const prev = this.query;
-      // A single digit with an empty prompt is a quick pin slot.
-      if (!prev && /^[1-9]$/.test(val)) {
+      // A single digit with an empty prompt is a quick pin slot (Spaces mode
+      // only; in Agents mode digits type into the agent filter).
+      if (this.viewMode !== "agents" && !prev && /^[1-9]$/.test(val)) {
         const pin = this.pins.find((p) => p.slot === Number(val));
         const dest = pin ? this.destMap().get(pin.key) : null;
         if (dest) {
@@ -650,8 +652,8 @@ export default class Jump extends View {
       for (const sec of AGENT_SECTIONS) {
         const list = agentDests.filter((d) => (AGENT_RANK[d.status] ?? 1) === sec.rank);
         list.sort((a, b) => {
-          const ap = a.agent.pinned ? 1 : 0;
-          const bp = b.agent.pinned ? 1 : 0;
+          const ap = this.isAgentPinned(a.agent) ? 1 : 0;
+          const bp = this.isAgentPinned(b.agent) ? 1 : 0;
           if (ap !== bp) return bp - ap;
           const seqDiff = (b.agent.seq ?? 0) - (a.agent.seq ?? 0);
           return seqDiff || byName(a.label, b.label);
@@ -962,9 +964,36 @@ export default class Jump extends View {
     });
   }
 
+  isAgentPinned(a) {
+    if (!a) return false;
+    if (this.pendingAgentPins.has(a.address)) {
+      const want = this.pendingAgentPins.get(a.address);
+      if (Boolean(a.pinned) === want) this.pendingAgentPins.delete(a.address);
+      else return want;
+    }
+    return Boolean(a.pinned);
+  }
+
   togglePin(cx) {
     const m = this.model();
     const row = m.selected;
+    if (this.viewMode === "agents") {
+      if (!row || row.rowType !== "dest" || row.dest.kind !== "agent") {
+        this.note = "Select an agent to pin";
+        cx.notify();
+        return;
+      }
+      const a = row.dest.agent;
+      const want = !this.isAgentPinned(a);
+      this.pendingAgentPins.set(a.address, want);
+      run("terminal.pin", { terminal: a.address, pinned: want });
+      this.pendingSelectKey = row.key;
+      this.reveal = true;
+      this.note = want ? "Agent pinned" : "Agent unpinned";
+      this.input.focus();
+      cx.notify();
+      return;
+    }
     if (!row || row.rowType !== "dest") {
       this.note = "Select a space, tab or agent to pin";
       cx.notify();
@@ -1179,9 +1208,13 @@ export default class Jump extends View {
             .when(!subText, (x) => x.child(div().flex_1()))
           )
           .when(Boolean(machine), (x) => x.child(this.machineChip(t, machine)))
-          .when(Boolean(row.agentDash), (x) => x.child(
-            div().w(36).flex_none().text_right().text_size(11).text_color(t.dim).child(this.agentDuration(d.agent?.since))
-          ));
+          .when(Boolean(row.agentDash), (x) => x
+            .when(this.isAgentPinned(d.agent), (y) => y.child(
+              h_flex().w(14).h(14).flex_none().items_center().justify_center()
+                .child(svg("mods/workspace-chrome/pin.svg").size(11).flex_none().text_color(t.accent))
+            ))
+            .child(div().w(36).flex_none().text_right().text_size(11).text_color(t.dim).child(this.agentDuration(d.agent?.since)))
+          );
       })
       .when(row.tree, (el) => el
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).when(d.active || selected, (x) => x.font_semibold()).child(d.label))

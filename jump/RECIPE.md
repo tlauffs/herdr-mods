@@ -115,20 +115,23 @@ Spaces mode, and refreshes the preview snapshot.
   working: 2, idle: 1 }`, same ranking as the shipped `agents` sidebar):
   `Needs you · N` (`blocked`), `Done · N` (`done`), `Working · N`
   (`working`), `Idle · N` (`idle`). Empty sections are omitted. Within a
-  section, Herdr-pinned agents (`a.agent.pinned`) come first, then most
-  recently changed (`a.agent.seq` descending), then label.
+  section, Herdr-pinned agents (`isAgentPinned(a.agent)`) come first, then
+  most recently changed (`a.agent.seq` descending), then label. Pinned
+  agents stay **inside** their status sections (no separate `Pinned`
+  section) so urgency grouping stays intact and no row keys are duplicated.
 - Dashboard rows are normal agent `dest` rows with `agentDash: true` and
-  `pinSlot: null`, so `jump()` (`agent.focus`), `^p` jump-slot pins, `^d`
-  close-tab and the live terminal preview work unchanged. Unlike Spaces
-  tree rows they render like flat rows (`!row.tree` branch): status glyph
-  lead (never a pin box — `destRowEl` checks `row.agentDash` first and
-  `pinSlot` is explicitly `null` because `resolvedPins` mutates `dest.pinSlot`
-  onto shared `dest` objects), label, adjacent `sub` (`space › tab · program`
-  in `t.muted`), remote `machineChip`, and time-in-state on the right in a
-  36 px right-aligned `t.dim` slot (`agentDuration(since)`: `<1m`, `Nm`,
-  `Nh`, `Nd` from `a.since`). `pollSnapshot` recomputes a 20 s bucket on its
-  existing timer and calls `cx.notify()` when it rolls over in Agents mode so
-  durations tick without a new timer.
+  `pinSlot: null`, so `jump()` (`agent.focus`), `^d` close-tab and the live
+  terminal preview work unchanged. Unlike Spaces tree rows they render like
+  flat rows (`!row.tree` branch): status glyph lead (never a pin box —
+  `destRowEl` checks `row.agentDash` first and `pinSlot` is explicitly `null`
+  because `resolvedPins` mutates `dest.pinSlot` onto shared `dest` objects),
+  label, adjacent `sub` (`space › tab · program` in `t.muted`), remote
+  `machineChip`, and on the right a `pin.svg` accent icon (11 px in a 14 px
+  slot) when `isAgentPinned` plus time-in-state in a 36 px right-aligned
+  `t.dim` slot (`agentDuration(since)`: `<1m`, `Nm`, `Nh`, `Nd` from
+  `a.since`). `pollSnapshot` recomputes a 20 s bucket on its existing timer
+  and calls `cx.notify()` when it rolls over in Agents mode so durations
+  tick without a new timer.
 - With a query, Agents mode scores **agent destinations only** (no spaces,
   tabs or actions, no section headers) and sorts by score descending, then
   `AGENT_RANK` descending, then label. Rows also use `agentDash` styling.
@@ -173,11 +176,21 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
   exact focused agent/tab, then the active space row. Typing selects the top
   result (`preferTop`); clearing returns to the active destination. Changing
   query clears `selKey`.
-- **Pins**: `ctrl+p` toggles the selected destination. New pins take the
+- **Pins**: `ctrl+p` is mode-dependent. In **Spaces mode** it toggles the
+  selected destination's **jump slot pin** in `jump.json`: new pins take the
   lowest free slot 1–9; existing pins keep their slot; unpin frees it. A
-  single digit `1`–`9` typed while the prompt is empty immediately jumps to
-  that slot (if the pin resolves); without a matching pin it filters as
-  normal text. Pins and recents persist in
+  single digit `1`–`9` typed while the prompt is empty (Spaces mode only —
+  the `change` handler checks `this.viewMode !== "agents"`) immediately jumps
+  to that slot if the pin resolves; otherwise it filters as normal text. In
+  **Agents mode**, `ctrl+p` toggles **Herdr's native agent pin** via
+  `run("terminal.pin", { terminal: a.address, pinned: want })` (same pin as
+  the `agents` sidebar, synced across Herdr clients, never written to
+  `jump.json`) and shows an `Agent pinned` / `Agent unpinned` note. Digits
+  `1`–`9` always type into the agent filter in Agents mode (no slot-jump).
+  `isAgentPinned(a)` consults `pendingAgentPins` (map of `address → want`)
+  first so rapid `^p` presses and sorting use the intended state immediately
+  while core echoes `a.pinned`; once `Boolean(a.pinned) === want` the pending
+  entry is deleted. Pins and recents persist in
   `~/.config/herdr-app/jump.json` (`appHome()/jump.json`), schema:
   `{"pins":[{"slot":1,"key":"space:<id>","kind":"space","label":"..."}],"recents":["space:<id>", ...]}`.
   Dest keys are `space:<space id>`, `tab:<tab id>`, `agent:<agent address>`.
