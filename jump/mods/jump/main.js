@@ -18,6 +18,8 @@ const FOOT_H = 34;
 const MAX_PINS = 9;
 const MAX_RECENTS = 6;
 const RECENT_HISTORY = 12;
+const SNAP_POLL_MS = 300;
+const SNAP_FALLBACK_MS = 700;
 
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const WORDS = { working: "working", blocked: "needs you", done: "finished", idle: "idle" };
@@ -157,6 +159,28 @@ function cleanLines(lines) {
   return out;
 }
 
+// Returns the visible tail as plain lines, or null when the terminal has no
+// attached view (or the read fails) so the caller can fall back to `hc read`.
+function terminalSnapshot(term) {
+  try {
+    const meta = terminalRows(term, 0, 1);
+    if (!meta || typeof meta.total !== "number") return null;
+    const count = 60;
+    const start = Math.max(0, meta.total - count);
+    const res = terminalRows(term, start, count);
+    if (!res || !Array.isArray(res.rows)) return null;
+    return cleanLines(res.rows.map((r) => (r.cells ?? []).map((c) => c.text ?? "").join("")));
+  } catch {
+    return null;
+  }
+}
+
+function sameLines(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 function panelSize() {
   try {
     const v = window.viewport_size();
@@ -217,7 +241,9 @@ export default class Jump extends View {
     this.repoSeen = "";
     this.userHome = home();
     this.snapSeq = 0;
-    this.snap = { key: null, loading: false, lines: [] };
+    this.snapBusy = false;
+    this.snapFallbackAt = 0;
+    this.snap = { key: null, term: null, loading: false, lines: [] };
     this.lastSelectedKey = null;
     this.scroll = ScrollHandle.new();
     this.handle = cx.focus_handle();
@@ -263,6 +289,7 @@ export default class Jump extends View {
     this.input.focus();
     if (!checking()) {
       cx.timer.after(300, () => { if (!this.closed) this.input.focus(); });
+      this.pollTask = cx.timer.every(SNAP_POLL_MS, (cx) => this.pollSnapshot(cx));
       cx.spawn(async (cx) => this.loadStore(cx));
       cx.spawn(async (cx) => this.loadMachines(cx));
       this.loadRepos(cx);
@@ -272,6 +299,7 @@ export default class Jump extends View {
   close() {
     if (this.closed) return;
     this.closed = true;
+    this.pollTask?.cancel();
     closeOverlay(props().overlay);
   }
 
@@ -832,41 +860,60 @@ export default class Jump extends View {
 
   ensureSnapshot(dest, cx) {
     const key = dest?.key ?? null;
-    if (this.snap.key === key) return;
+    const term = dest ? terminalForDest(dest) : null;
+    if (this.snap.key === key && this.snap.term === term) return;
     this.snapSeq++;
     const seq = this.snapSeq;
-    this.snap = { key, loading: false, lines: [] };
-    if (!dest || checking()) return;
-    const term = terminalForDest(dest);
-    if (!term) return;
-    this.snap = { key, loading: true, lines: [] };
-    try {
-      const meta = terminalRows(term, 0, 1);
-      if (meta && typeof meta.total === "number") {
-        const count = 60;
-        const start = Math.max(0, meta.total - count);
-        const res = terminalRows(term, start, count);
-        if (res?.rows?.length) {
-          const lines = cleanLines(res.rows.map((r) => (r.cells ?? []).map((c) => c.text ?? "").join("")));
-          this.snap = { key, loading: false, lines };
-          return;
-        }
-      }
-    } catch { /* fall back to hc read */ }
+    this.snap = { key, term, loading: false, lines: [] };
+    this.snapFallbackAt = 0;
+    if (!term || checking()) return;
+    const lines = terminalSnapshot(term);
+    if (lines !== null) {
+      this.snap = { key, term, loading: false, lines };
+      return;
+    }
+    this.snap = { key, term, loading: true, lines: [] };
+    if (!this.snapBusy) this.startFallbackSnapshot(key, term, seq, cx);
+  }
+
+  startFallbackSnapshot(key, term, seq, cx) {
+    if (this.snapBusy || this.closed) return;
+    this.snapBusy = true;
+    this.snapFallbackAt = Date.now();
     cx.spawn(async (cx) => {
+      let lines = [];
       try {
         const r = await hc(["read", term, "--lines", "40"]);
-        if (this.snapSeq !== seq) return;
-        if (r.code === 0) {
-          this.snap = { key, loading: false, lines: cleanLines((r.stdout ?? "").split("\n")) };
-        } else {
-          this.snap = { key, loading: false, lines: [] };
-        }
-      } catch {
-        if (this.snapSeq === seq) this.snap = { key, loading: false, lines: [] };
+        if (r.code === 0) lines = cleanLines((r.stdout ?? "").split("\n"));
+      } catch { /* no output */ }
+      this.snapBusy = false;
+      if (this.closed || this.snapSeq !== seq || this.snap.key !== key || this.snap.term !== term) return;
+      const changed = !sameLines(this.snap.lines, lines);
+      if (changed || this.snap.loading) {
+        this.snap = { key, term, loading: false, lines };
+        cx.notify();
       }
-      cx.notify();
     });
+  }
+
+  pollSnapshot(cx) {
+    if (this.closed || checking()) return;
+    const snap = this.snap;
+    const { key, term } = snap;
+    if (!key || !term) return;
+    const lines = terminalSnapshot(term);
+    if (lines !== null) {
+      // An attached view answered: invalidate any slower fallback read in flight.
+      if (this.snapBusy) this.snapSeq++;
+      const changed = !sameLines(snap.lines, lines);
+      if (changed || snap.loading) {
+        this.snap = { key, term, loading: false, lines };
+        cx.notify();
+      }
+      return;
+    }
+    if (this.snapBusy || Date.now() - this.snapFallbackAt < SNAP_FALLBACK_MS) return;
+    this.startFallbackSnapshot(key, term, this.snapSeq, cx);
   }
 
   // ---- rendering helpers ----

@@ -103,10 +103,13 @@ a destination jumps and closes. Clicking a row does the same.
   of retained history (clamped to the API's 128-row limit), stripping CSI
   escapes and rendering up to 26 lines in the theme font; if no attached
   view returns rows, `hc read <terminal> --lines 40` runs asynchronously.
-  Snapshots refresh when the selected destination key changes. For spaces
-  it picks the active tab's focused/first terminal; for tabs the focused or
-  first terminal; for agents the agent address. There is no live terminal
-  embed.
+  Snapshots refresh on selection changes and live every 300 ms while the
+  picker is open (a `cx.timer.every` poll; attached-view reads are
+  synchronous and only trigger a re-render when lines change, otherwise the
+  `hc read` fallback is throttled to once per 700 ms with one read in
+  flight). For spaces it picks the active tab's focused/first terminal; for
+  tabs the focused or first terminal; for agents the agent address. There is
+  no live terminal embed.
 - **Escape** closes immediately (also the app's default overlay behavior);
   the footer always says `esc close`. That matches Telescope rather than
   trying a clear-then-close two-stage escape. Arrow keys are the navigation
@@ -178,9 +181,10 @@ a destination jumps and closes. Clicking a row does the same.
   folding. A failed/unreachable remote git read just leaves that space
   standalone.
 - `terminalRows` returns null without an attached view and reads are not
-  subscribed; fall back to `hc read` and refresh on selection changes.
-  Reading 60 rows is enough for the 26-line preview; never request more
-  than 128.
+  subscribed to output; fall back to `hc read` and poll with a timer
+  (`cx.timer.every(300, …)`, guarded by `checking()` so check mode has no
+  stranded timer). Only notify when the cleaned lines changed. Reading 60
+  rows is enough for the 26-line preview; never request more than 128.
 - The panel is drawn inside `frame: "none"`; use `window.viewport_size()`
   (with try/catch for check mode) rather than Herdr chrome so the preview
   and list fit. Keep the popup border/background in the mod itself.
