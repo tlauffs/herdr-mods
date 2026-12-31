@@ -21,7 +21,7 @@ popover background, 1 px border and theme text.
   Empty prompt: `N spaces · M agents`. Searching: `results / total` where
   total includes action rows.
 - **Body**: a scrollable result list on the left and a preview pane on the
-  right (40% of the panel width, 320–520 px). Rows are 30 px, section
+  right (50% of the panel width, 340–740 px). Rows are 30 px, section
   headers 26 px, selected row background with an accent left border (2 px),
   no selection bar on headers.
 - **Footer**, 34 px: `↑↓ move · ↵ jump · ^p pin · ^d close tab · esc close`,

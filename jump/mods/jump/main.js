@@ -1139,7 +1139,7 @@ export default class Jump extends View {
     }
 
     const size = panelSize();
-    const previewW = Math.min(520, Math.max(320, Math.floor(size.w * 0.4)));
+    const previewW = Math.min(740, Math.max(340, Math.floor(size.w * 0.5)));
     const listArea = v_flex().flex_1().min_w(0).min_h(0).h_full().relative()
       .when(m.rows.length === 0, (el) => el.child(
         v_flex().size_full().items_center().justify_center().text_size(12).text_color(t.dim).child("No matches")
