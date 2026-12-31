@@ -42,9 +42,12 @@ heavy on a large popup).
 - **Body**: the left column holds the scrollable result list and its footer;
   the preview pane fills the right column (42% of the panel width,
   320–700 px). The preview runs the full body height down to the panel's
-  bottom edge. Rows are 30 px, section headers 26 px, selected row
-  background with an accent left border (2 px), no selection bar on
-  headers. Unselected `rowShell` left accent border is `t.background` so it
+  bottom edge. Rows are 30 px, section headers are bottom-aligned (`pb(6)`)
+  at 26 px for the first row header and 36 px for non-first section headers
+  (`headerRowEl(t, row, i > 0)`) so there is extra breathing room above
+  section labels without adding divider lines; non-first machine dividers
+  also get `mt(8)` above their bottom hairline. Selected row background with
+  an accent left border (2 px), no selection bar on headers. Unselected `rowShell` left accent border is `t.background` so it
   blends invisibly into the unified surface (only the selected row shows the
   `t.accent` 2 px bar). Preview pane explicitly sets `bg(t.background)` and a
   left `t.border` hairline. Non-tree destination rows (search, Pinned, Recent) place the

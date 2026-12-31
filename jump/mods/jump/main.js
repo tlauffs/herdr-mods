@@ -1294,9 +1294,10 @@ export default class Jump extends View {
       .child(div().flex_none().max_w(150).truncate().text_size(10).font_semibold().text_color(t.accent).child(machine));
   }
 
-  machineHeaderEl(t, row) {
+  machineHeaderEl(t, row, spaced) {
     const local = !row.machineKey;
     return h_flex().id(`jump-${row.key}`).w_full().flex_none().h(28).px(10).gap(7).items_center()
+      .when(spaced, (el) => el.mt(8))
       .border_b_1().border_color(t.border)
       .child(svg(`mods/workspace-chrome/${local ? "monitor" : "server"}.svg`).size(13).flex_none().text_color(t.muted))
       .child(div().flex_none().text_size(11).font_semibold().text_color(t.muted).child(row.label))
@@ -1336,8 +1337,8 @@ export default class Jump extends View {
       .child(seg("agents", "Agents", agentList.length, needsYou > 0).tooltip(needsYou ? `${needsYou} agent${needsYou === 1 ? "" : "s"} need${needsYou === 1 ? "s" : ""} you` : "Show agents (Tab)"));
   }
 
-  headerRowEl(t, row) {
-    return v_flex().id(`jump-${row.key}`).w_full().flex_none().h(HEAD_H).px(10).justify_center()
+  headerRowEl(t, row, spaced) {
+    return v_flex().id(`jump-${row.key}`).w_full().flex_none().h(spaced ? HEAD_H + 10 : HEAD_H).px(10).pb(6).justify_end()
       .text_size(10.5).font_semibold().text_color(t.dim)
       .child(row.label.toUpperCase());
   }
@@ -1487,7 +1488,7 @@ export default class Jump extends View {
       const sel = m.selected && row.key === m.selected.key && row.rowType !== "header";
       kidIndex.set(row.key, kids.length);
       if (sel) selectedKid = kids.length;
-      if (row.rowType === "header") kids.push(row.machineHeader ? this.machineHeaderEl(t, row) : this.headerRowEl(t, row));
+      if (row.rowType === "header") kids.push(row.machineHeader ? this.machineHeaderEl(t, row, i > 0) : this.headerRowEl(t, row, i > 0));
       else if (row.rowType === "repo") kids.push(this.repoRowEl(t, row, sel, cx));
       else kids.push(this.destRowEl(t, row, sel, cx));
     });
