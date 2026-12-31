@@ -31,11 +31,13 @@ popover background, 1 px border and theme text.
   a remote machine chip (`server.svg` + machine name in accent on
   `t.raised` via `machineChip`) on the right whenever `d.s.machine` is set
   (machine omitted from `sub` then so it isn't printed twice). Tree rows
-  indent by depth (`rowShell` uses `pl(10 + depth * 16)` and `pr(10)` — no
-  ASCII tree connector lines) and keep label, optional text-only `main`/
-  `worktree` role label (no pill background) and right-side `sub` only on
-  agents (program name). Repo group rows and space rows (when they have
-  tabs) fold their children.
+  (`tree: true`) render `depth` thin vertical indent-guide hairlines before
+  the row content: each guide is a `w(10)` column holding a centered 1 px
+  `t.raised` bar of height `ROW_H + 2` (bridging the 2 px list gap into a
+  continuous vertical line). No `├─`/`└─` text connectors are used. Tree
+  rows keep label, optional text-only `main`/`worktree` role label (no pill
+  background) and right-side `sub` only on agents (program name). Repo group
+  rows and space rows (when they have tabs) fold their children.
 - **Footer**, 34 px under the left column only: `↑↓ move · ↵ jump · ←→ fold ·
   ^p pin · ^d close tab · esc close` (`←→ fold` only when the prompt is
   empty), plus `1–9 pinned` when pins exist and the prompt is empty. Feedback notes replace the hints briefly: `Pinned · 1`,
@@ -54,24 +56,25 @@ Browse (empty prompt) has these sections in order:
    non-selectable `rowType: "header"` row (`machineHeader: true`, 28 px with
    a bottom border) showing the label in semibold, a green `t.ansi2` dot for
    connected remote machines (dim dot plus `needs login` / `unreachable`
-   text when `hc machine ls` reports a non-`connected` state). Machine
-   headers cannot be selected, clicked or folded — Up/Down skip them and
-   `←`/`→` do not act on them. Repo groups (`repo · N spaces`, folder icon,
-   chevron) and lone spaces sit under their machine header. When every space
-   is local, there are no machine headers and repo groups / lone spaces sit
-   directly under `Spaces` as before. Repo groups start unfolded by default
-   and toggle on Enter or click. Spaces are represented by a plain 8 px
-   colored dot (`spaceDotEl`, in the space's color inside an 18 px centering
-   slot so it aligns with other icons), except non-main worktree checkouts
-   which use `branch.svg` in the space color. Main checkout spaces add quiet
-   `main` text and non-main worktrees add quiet `worktree` text on the right
-   (plain 11 px text, not a background pill); lone/top-level spaces show just
-   the dot and label (no `space` badge, no trailing branch `sub`). Every
-   space's tabs are nested under it (terminal icon, tab label, status),
-   including tabs that hold agents; agents nest under their tab with status
-   glyph, label and program `sub` when it differs from the label. Hierarchy
-   is shown purely by indentation (`depth * 16` px). Every space row that has
-   tabs shows a chevron in a reserved 12 px slot before its icon (all tree
+   text when `hc machine ls` reports a non-`connected` state), plus
+   `N spaces` dim on the right. Machine headers cannot be selected, clicked
+   or folded — Up/Down skip them and `←`/`→` do not act on them. Repo groups
+   (`repo · N spaces`, folder icon, chevron) and lone spaces sit under their
+   machine header. When every space is local, there are no machine headers
+   and repo groups / lone spaces sit directly under `Spaces` as before. Repo
+   groups start unfolded by default and toggle on Enter or click. Spaces are
+   represented by a 9 px colored circle (`spaceDotEl` uses `size(9)` +
+   `rounded_full()` in the space's color inside an 18 px centering slot so it
+   aligns with other icons), except non-main worktree checkouts which use
+   `branch.svg` in the space color. Main checkout spaces add quiet `main`
+   text and non-main worktrees add quiet `worktree` text on the right (plain
+   11 px text, not a background pill); lone/top-level spaces show just the dot
+   and label (no `space` badge, no trailing branch `sub`). Every space's tabs
+   are nested under it (terminal icon, tab label, status), including tabs
+   that hold agents; agents nest under their tab with status glyph, label and
+   program `sub` when it differs from the label. Hierarchy is shown by the
+   vertical guide hairlines plus the tree `depth`. Every space row that has
+   tabs shows a chevron in a reserved 12 px slot after the guides (all tree
    destination rows reserve the slot so icons align). Clicking a space chevron folds/unfolds just that space's
    tabs/agents without jumping; clicking elsewhere on a space row still
    jumps. Repo rows toggle on click or Enter. `←` collapses and `→` expands
@@ -245,11 +248,13 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
   `New space on …` actions. `←`/`→` are handled in `key()` only when
   `this.query` is empty, so they never steal cursor movement in a filter.
   Tree rows carry `depth`, `tree: true`, `hasKids`, `folded`, `badge`
-  (`"main"`/`"worktree"` or `null`) and `sub` (agent program only), and
-  `rowShell` derives left padding from `row.depth` (`10 + depth * 16` px)
-  for every row type (flat rows have `depth: 0` so they stay at `pl(10)`).
-  `addSpace(s, depth)` and `addRepoGroup(g, depth)` pass depth down without
-  building connector strings. Keep `previewPane` helpers (`meta`, `statusLine`, `title`,
+  (`"main"`/`"worktree"` or `null`) and `sub` (agent program only).
+  `rowShell` uses fixed `px(10)` and prepends `depth` guide elements
+  (`h_flex().w(10).h(ROW_H)...child(div().w(1).h(ROW_H + 2).bg(t.raised))`)
+  via `.children(guides)` so child `.child(...)` calls append after the
+  guides; flat rows have `tree` unset and get zero guide slots. `addSpace(s,
+  depth)` and `addRepoGroup(g, depth)` pass depth down without building
+  connector strings. Keep `previewPane` helpers (`meta`, `statusLine`, `title`,
   `dim`, `section`, `listLine`) declared at the top of `previewPane` outside
   `else if (dest)` — a branch calling a block-scoped helper throws only when
   that row type is selected (`This view cannot be rendered`), which

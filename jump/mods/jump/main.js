@@ -713,9 +713,10 @@ export default class Jump extends View {
         });
         for (const b of mBuckets) {
           const info = this.machineStateInfo(b.mKey);
+          const mCount = b.groups.reduce((n, g) => n + g.spaces.length, 0);
           spaceRows.push({
             key: `header:machine:${b.mKey || "local"}`, rowType: "header", machineHeader: true,
-            machineKey: b.mKey, label: b.mKey || "This computer",
+            machineKey: b.mKey, label: b.mKey || "This computer", count: mCount,
             connected: info.connected, stateLabel: info.label,
           });
           for (const g of b.groups) {
@@ -1033,11 +1034,19 @@ export default class Jump extends View {
 
   spaceDotEl(t, s) {
     return h_flex().w(18).h(18).flex_none().items_center().justify_center()
-      .child(div().size(8).rounded(4).bg(spaceColor(t, s)));
+      .child(div().size(9).rounded_full().bg(spaceColor(t, s)));
   }
 
   rowShell(t, row, selected, onActivate) {
-    return h_flex().id(`jump-${row.key}`).w_full().flex_none().h(ROW_H).pr(10).pl(10 + (row.depth || 0) * 16).gap(8).items_center()
+    const guides = [];
+    if (row.tree) {
+      for (let k = 0; k < (row.depth || 0); k++) {
+        guides.push(h_flex().w(10).h(ROW_H).flex_none().items_center().justify_center()
+          .child(div().w(1).h(ROW_H + 2).bg(t.raised)));
+      }
+    }
+    return h_flex().id(`jump-${row.key}`).w_full().flex_none().h(ROW_H).px(10).gap(8).items_center()
+      .children(guides)
       .rounded(6).border_l_2().border_color(selected ? t.accent : t.popover)
       .cursor_pointer().text_size(12.5)
       .when(selected, (el) => el.bg(t.selected))
@@ -1116,7 +1125,8 @@ export default class Jump extends View {
       .child(div().flex_none().text_size(11).font_semibold().text_color(t.muted).child(row.label))
       .when(!local, (el) => el.child(div().w(6).h(6).flex_none().rounded(3).bg(row.connected ? t.ansi2 : t.dim)))
       .when(!!row.stateLabel, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(row.stateLabel)))
-      .child(div().flex_1().min_w(0));
+      .child(div().flex_1().min_w(0))
+      .child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${row.count} space${row.count === 1 ? "" : "s"}`));
   }
 
   repoRowEl(t, row, selected, cx) {
