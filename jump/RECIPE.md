@@ -75,11 +75,14 @@ same.
   branch/crumb 1.4–1.5, group/space 1.3–1.4, folders 0.9–1.0, machine 0.8,
   status/markers 0.7–0.8. Search boosts pinned +260, recent +40, active +20.
   Ties sort by label. Actions score in the same pool.
-- **Selection**: tracked by destination/row key (`selKey`) rather than a
+- **Selection**: tracked by unique row key (`selKey`) rather than a
   bare index, so async store/repo/machine loads and changing rows preserve
-  the selection. On open it prefers the exact focused agent/tab, then the
-  active space row. Typing selects the top result (`preferTop`); clearing
-  returns to the active destination. Changing query clears `selKey`.
+  the selection. Shortcut rows use `pin:<slot>:<dest key>` and
+  `recent:<dest key>`, distinct from the destination key in the Spaces tree
+  and flat search; tree rows suppress the pin badge. On open it prefers the
+  exact focused agent/tab, then the active space row. Typing selects the top
+  result (`preferTop`); clearing returns to the active destination. Changing
+  query clears `selKey`.
 - **Pins**: `ctrl+p` toggles the selected destination. New pins take the
   lowest free slot 1–9; existing pins keep their slot; unpin frees it. A
   single digit `1`–`9` typed while the prompt is empty immediately jumps to
@@ -180,7 +183,12 @@ same.
 - Selection is keyed, not indexed. Async `loadStore`, repo and machine
   reads can re-order rows; `pendingSelectKey` holds an explicit target
   through a mutation (pin toggle, repo fold), while `selKey` holds the
-  user's row across data refreshes.
+  user's row across data refreshes. Row keys must be unique across every
+  visible section: the same destination appears in Pinned/Recent and the
+  Spaces tree, so shortcut rows use `pin:`/`recent:` prefixes (pins show
+  their slot there only; tree rows pass `pinSlot: null`). Reusing the bare
+  destination key makes `findIndex` resolve to the first duplicate and Down
+  bounces between rows after wrapping past the bottom.
 - Repo groups default to unfolded (`isExpanded` returns true unless the user
   explicitly toggled that group this session) and count all members
   (`g.spaces.length`); pins/recents are shortcuts and never hide rows from

@@ -615,7 +615,7 @@ export default class Jump extends View {
       let headerN = 0;
       if (pins.length) {
         rows.push(header("Pinned", headerN++));
-        for (const p of pins) rows.push(destRow(p.dest));
+        for (const p of pins) rows.push(destRow(p.dest, { key: `pin:${p.slot}:${p.dest.key}`, pinSlot: p.slot }));
       }
       const recents = [];
       const seen = new Set();
@@ -629,7 +629,7 @@ export default class Jump extends View {
       }
       if (recents.length) {
         rows.push(header("Recent", headerN++));
-        for (const d of recents) rows.push(destRow(d));
+        for (const d of recents) rows.push(destRow(d, { key: `recent:${d.key}` }));
       }
 
       const tabsBySpace = new Map();
@@ -650,7 +650,7 @@ export default class Jump extends View {
         tabs.forEach((d, i) => {
           const last = i === tabs.length - 1;
           const prefix = base + (last ? "└─ " : "├─ ");
-          spaceRows.push(destRow(d, { depth: tabDepth, prefix, sub: "", tree: true }));
+          spaceRows.push(destRow(d, { depth: tabDepth, prefix, pinSlot: null, sub: "", tree: true }));
           const tabBase = base + (last ? "   " : "│  ");
           const ags = agentsByTab.get(d.tab.id) ?? [];
           ags.forEach((a, j) => {
@@ -660,7 +660,7 @@ export default class Jump extends View {
             spaceRows.push(destRow(a, {
               depth: tabDepth + 1,
               prefix: tabBase + (aLast ? "└─ " : "├─ "),
-              sub, tree: true,
+              pinSlot: null, sub, tree: true,
             }));
           });
         });
@@ -670,7 +670,7 @@ export default class Jump extends View {
         if (!d) return;
         const role = !d.grouped ? "space" : d.main ? "main" : "worktree";
         spaceRows.push(destRow(d, {
-          depth, prefix, badge: role, role, tree: true,
+          depth, prefix, pinSlot: null, badge: role, role, tree: true,
           sub: depth === 0 ? d.sub : (s.machine ? s.machine : ""),
         }));
         addTabs(s, depth + 1, depth === 0 ? "" : base + (last ? "   " : "│  "));
