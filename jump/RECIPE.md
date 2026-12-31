@@ -17,9 +17,15 @@ popover background, 1 px border and theme text.
 
 - **Prompt bar**, 48 px at the top: search icon from
   `mods/workspace-chrome/search.svg`, a single-line text input
-  (`Jump to space, worktree, tab or agent…`), and a right-aligned count.
-  Empty prompt: `N spaces · M agents`. Searching: `results / total` where
-  total includes action rows.
+  (`Jump to space, worktree, tab or agent…`), and on the right a
+  `results / total` count when searching (`total` includes action rows in
+  Spaces mode; agents only in Agents mode) plus a segmented **Spaces / Agents
+  switch** (`viewSwitchEl`, `bg(t.raised)` track, active segment `bg(t.selected)`):
+  `Spaces N` (space count) and `Agents M` (agent count). Clicking a segment
+  switches mode without moving focus out of the input (mouse-down and click
+  stop propagation). A 6 px `t.blocked` dot appears on `Agents` whenever any
+  agent has `status === "blocked"` (`needs you`), with a tooltip naming how
+  many need you.
 - **Body**: the left column holds the scrollable result list and its footer;
   the preview pane fills the right column (42% of the panel width,
   320–700 px). The preview runs the full body height down to the panel's
@@ -44,12 +50,22 @@ popover background, 1 px border and theme text.
   rows keep label, optional text-only `main`/`worktree` role label (no pill
   background) and right-side `sub` only on agents (program name). Repo group
   rows and space rows (when they have tabs) fold their children.
-- **Footer**, 34 px under the left column only: `↑↓ move · ↵ jump · ←→ fold ·
-  ^p pin · ^d close tab · esc close` (`←→ fold` only when the prompt is
-  empty), plus `1–9 pinned` when pins exist and the prompt is empty. Feedback notes replace the hints briefly: `Pinned · 1`,
+- **Footer**, 34 px under the left column only: `↑↓ move · ↵ jump` (`↵ focus`
+  in Agents mode) `· ⇥ agents` (`⇥ spaces` in Agents mode) `· ^p pin · ^d close
+  tab · esc close`, plus `←→ fold` in Spaces browse (`!inAgents && !m.query`)
+  and `1–9 pinned` in Spaces browse when pins exist. Feedback notes replace the hints briefly: `Pinned · 1`,
   `Unpinned`, `Closed tab`, pin errors, store write errors.
 
-Browse (empty prompt) has these sections in order:
+The picker has two modes (`this.viewMode`, `"spaces"` or `"agents"`). It always
+opens in **Spaces** mode (`init` sets `this.viewMode = "spaces"`). `Tab` (with
+no ctrl/alt/platform modifier; shift allowed) inside the picker calls
+`setViewMode` to toggle modes, and clicking a prompt-bar segment switches to
+that mode. Switching keeps the input focused and keeps the current query
+(filtering the new mode's items), clears `selKey`/`pendingSelectKey`, selects
+the top row in Agents mode (`preferTop = true`) and the active destination in
+Spaces mode, and refreshes the preview snapshot.
+
+**Spaces mode**, empty prompt, has these sections in order:
 
 1. **Pinned** — resolved pins sorted by slot, each with a digit badge 1–9.
 2. **Recent** — up to six resolved recent destinations, newest first,
@@ -91,7 +107,36 @@ Browse (empty prompt) has these sections in order:
 4. **Actions** — `New tab` (active space), `New space` (this computer), and
    `New space on <machine>` for each connected, non-temporary machine.
 
-Typing switches to a flat search list: every destination (all spaces, tabs
+**Agents mode** (`this.viewMode === "agents"`) is an agent dashboard:
+
+- With an empty prompt, agents (`data.dests` where `d.kind === "agent"`) are
+  grouped into non-selectable `rowType: "header"` section headers (arrow keys
+  skip them) in Herdr's priority order (`AGENT_RANK = { blocked: 4, done: 3,
+  working: 2, idle: 1 }`, same ranking as the shipped `agents` sidebar):
+  `Needs you · N` (`blocked`), `Done · N` (`done`), `Working · N`
+  (`working`), `Idle · N` (`idle`). Empty sections are omitted. Within a
+  section, Herdr-pinned agents (`a.agent.pinned`) come first, then most
+  recently changed (`a.agent.seq` descending), then label.
+- Dashboard rows are normal agent `dest` rows with `agentDash: true` and
+  `pinSlot: null`, so `jump()` (`agent.focus`), `^p` jump-slot pins, `^d`
+  close-tab and the live terminal preview work unchanged. Unlike Spaces
+  tree rows they render like flat rows (`!row.tree` branch): status glyph
+  lead (never a pin box — `destRowEl` checks `row.agentDash` first and
+  `pinSlot` is explicitly `null` because `resolvedPins` mutates `dest.pinSlot`
+  onto shared `dest` objects), label, adjacent `sub` (`space › tab · program`
+  in `t.muted`), remote `machineChip`, and time-in-state on the right in a
+  36 px right-aligned `t.dim` slot (`agentDuration(since)`: `<1m`, `Nm`,
+  `Nh`, `Nd` from `a.since`). `pollSnapshot` recomputes a 20 s bucket on its
+  existing timer and calls `cx.notify()` when it rolls over in Agents mode so
+  durations tick without a new timer.
+- With a query, Agents mode scores **agent destinations only** (no spaces,
+  tabs or actions, no section headers) and sorts by score descending, then
+  `AGENT_RANK` descending, then label. Rows also use `agentDash` styling.
+- Selecting an agent shows the preview metadata (`working · 4m in state ·
+  active`) plus its live 96-line terminal snapshot, so you can triage what
+  an agent is doing or blocked on before pressing Enter to focus it.
+
+In Spaces mode, typing switches to a flat search list: every destination (all spaces, tabs
 and agents) and action scored against the query, sorted best-first, with no
 section headers or machine grouping (machine headers stay browse-only so
 they never push a weaker local match above a stronger remote one; typing
@@ -170,6 +215,10 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
   flight). For spaces it picks the active tab's focused/first terminal; for
   tabs the focused or first terminal; for agents the agent address. There is
   no live terminal embed.
+- **`Tab` switches `Spaces ↔ Agents`** in `key()` before other handling
+  (`k === "tab" && !m.control && !m.alt && !m.platform`); calls
+  `cx.stop_propagation()` so focus never leaves the prompt input. `←`/`→`
+  folding is guarded by `this.viewMode !== "agents"`.
 - **Escape** closes immediately (also the app's default overlay behavior);
   the footer always says `esc close`. That matches Telescope rather than
   trying a clear-then-close two-stage escape. Arrow keys are the navigation
@@ -177,7 +226,7 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
 
 ## Built from
 
-- `mods/jump/main.js` (~1350 lines, a `View` subclass), `mods/jump/mod.json`
+- `mods/jump/main.js` (~1470 lines, a `View` subclass), `mods/jump/mod.json`
   and `keys.json` (`global.ctrl-shift-k` → `mod.open:jump`).
 - Imports: `View`, `div`, `svg` from `gpui-kit`; `v_flex`, `h_flex`,
   `InputState`, `Input`, `ScrollHandle` from `gpui-base`; `spaces`, `panes`,

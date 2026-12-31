@@ -24,6 +24,13 @@ const SNAP_LINES = 96;
 
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const WORDS = { working: "working", blocked: "needs you", done: "finished", idle: "idle" };
+const AGENT_RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
+const AGENT_SECTIONS = [
+  { rank: 4, title: "Needs you" },
+  { rank: 3, title: "Done" },
+  { rank: 2, title: "Working" },
+  { rank: 1, title: "Idle" },
+];
 
 // Space colors match the picker and sidebar: stored by space id in shared "space.colors".
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -227,6 +234,8 @@ export default class Jump extends View {
     this.pendingSelectKey = null;
     this.reveal = true;
     this.note = "";
+    this.viewMode = "spaces";
+    this.durBucket = Math.floor(Date.now() / 20000);
     this.machines = [];
     this.machineRecords = new Map();
     this.pins = [];
@@ -620,6 +629,40 @@ export default class Jump extends View {
     const actionRow = (action) => ({ key: action.key, rowType: "action", action });
     const header = (label, n) => ({ key: `header:${n}:${label}`, rowType: "header", label });
 
+    if (this.viewMode === "agents") {
+      const agentDests = data.dests.filter((d) => d.kind === "agent");
+      if (query) {
+        const scored = [];
+        for (const d of agentDests) {
+          const score = scoreFields(d.fields, query);
+          if (score === null) continue;
+          const rank = AGENT_RANK[d.status] ?? 1;
+          scored.push({ row: destRow(d, { agentDash: true, pinSlot: null }), score, rank, label: d.label });
+        }
+        scored.sort((a, b) => b.score - a.score || b.rank - a.rank || byName(a.label, b.label));
+        return {
+          rows: scored.map((s) => s.row), destMap, data, query, mode: "agents",
+          resultCount: scored.length, totalCount: agentDests.length, pinned: pins.length,
+        };
+      }
+      const rows = [];
+      let headerN = 0;
+      for (const sec of AGENT_SECTIONS) {
+        const list = agentDests.filter((d) => (AGENT_RANK[d.status] ?? 1) === sec.rank);
+        list.sort((a, b) => {
+          const ap = a.agent.pinned ? 1 : 0;
+          const bp = b.agent.pinned ? 1 : 0;
+          if (ap !== bp) return bp - ap;
+          const seqDiff = (b.agent.seq ?? 0) - (a.agent.seq ?? 0);
+          return seqDiff || byName(a.label, b.label);
+        });
+        if (!list.length) continue;
+        rows.push(header(`${sec.title} · ${list.length}`, headerN++));
+        for (const d of list) rows.push(destRow(d, { agentDash: true, pinSlot: null }));
+      }
+      return { rows, destMap, data, query, mode: "agents", pinned: pins.length };
+    }
+
     if (!query) {
       const rows = [];
       let headerN = 0;
@@ -733,7 +776,7 @@ export default class Jump extends View {
         rows.push(header("Actions", headerN++));
         for (const a of data.actions) rows.push(actionRow(a));
       }
-      return { rows, destMap, data, query, pinned: pins.length };
+      return { rows, destMap, data, query, mode: this.viewMode, pinned: pins.length };
     }
 
     const scored = [];
@@ -754,7 +797,7 @@ export default class Jump extends View {
     return {
       rows: scored.map((s) => s.row), destMap, data, query,
       resultCount: scored.length, totalCount: data.dests.length + data.actions.length,
-      pinned: pins.length,
+      mode: this.viewMode, pinned: pins.length,
     };
   }
 
@@ -844,6 +887,31 @@ export default class Jump extends View {
     this.note = "";
     this.input.focus();
     cx.notify();
+  }
+
+  setViewMode(mode, cx) {
+    if (mode !== "spaces" && mode !== "agents") return;
+    if (this.viewMode !== mode) {
+      this.viewMode = mode;
+      this.pendingSelectKey = null;
+      this.selKey = null;
+      this.at = 0;
+      this.preferTop = mode === "agents";
+      this.reveal = true;
+      this.note = "";
+    }
+    this.ensureSnapshot(this.selectedDest(this.model()), cx);
+    this.input.focus();
+    cx.notify();
+  }
+
+  agentDuration(since) {
+    if (!since) return "";
+    const m = Math.floor(Math.max(0, Date.now() - since) / 60000);
+    if (m < 1) return "<1m";
+    if (m < 60) return `${m}m`;
+    const h = Math.floor(m / 60);
+    return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
   }
 
   setSpaceExpanded(s, expanded, cx) {
@@ -959,8 +1027,13 @@ export default class Jump extends View {
     }
     if (k === "down") { this.move(1, cx); cx.stop_propagation(); return; }
     if (k === "up") { this.move(-1, cx); cx.stop_propagation(); return; }
-    if (!this.query && k === "left") { this.setSelectedExpanded(false, cx); cx.stop_propagation(); return; }
-    if (!this.query && k === "right") { this.setSelectedExpanded(true, cx); cx.stop_propagation(); return; }
+    if (k === "tab" && !m.control && !m.alt && !m.platform) {
+      this.setViewMode(this.viewMode === "agents" ? "spaces" : "agents", cx);
+      cx.stop_propagation();
+      return;
+    }
+    if (!this.query && this.viewMode !== "agents" && k === "left") { this.setSelectedExpanded(false, cx); cx.stop_propagation(); return; }
+    if (!this.query && this.viewMode !== "agents" && k === "right") { this.setSelectedExpanded(true, cx); cx.stop_propagation(); return; }
     if (k === "escape") { cx.stop_propagation(); this.close(); return; }
   }
 
@@ -1004,6 +1077,11 @@ export default class Jump extends View {
 
   pollSnapshot(cx) {
     if (this.closed || checking()) return;
+    const bucket = Math.floor(Date.now() / 20000);
+    if (bucket !== this.durBucket) {
+      this.durBucket = bucket;
+      if (this.viewMode === "agents") cx.notify();
+    }
     const snap = this.snap;
     const { key, term } = snap;
     if (!key || !term) return;
@@ -1059,7 +1137,9 @@ export default class Jump extends View {
   destRowEl(t, row, selected, cx) {
     const d = row.dest;
     let lead;
-    if (row.pinSlot) {
+    if (row.agentDash && d.kind === "agent") {
+      lead = this.statusGlyph(t, d.status);
+    } else if (row.pinSlot) {
       lead = h_flex().w(18).h(18).flex_none().rounded(5).bg(t.raised).border_1().border_color(selected ? t.accent : t.border)
         .items_center().justify_center().text_size(10.5).font_semibold().text_color(t.accent).child(String(row.pinSlot));
     } else if (d.kind === "space") {
@@ -1098,7 +1178,10 @@ export default class Jump extends View {
             .when(!!subText, (x) => x.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(subText)))
             .when(!subText, (x) => x.child(div().flex_1()))
           )
-          .when(Boolean(machine), (x) => x.child(this.machineChip(t, machine)));
+          .when(Boolean(machine), (x) => x.child(this.machineChip(t, machine)))
+          .when(Boolean(row.agentDash), (x) => x.child(
+            div().w(36).flex_none().text_right().text_size(11).text_color(t.dim).child(this.agentDuration(d.agent?.since))
+          ));
       })
       .when(row.tree, (el) => el
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).when(d.active || selected, (x) => x.font_semibold()).child(d.label))
@@ -1147,6 +1230,25 @@ export default class Jump extends View {
       .child(h_flex().w(18).flex_none().justify_center().text_color(t.dim).child("+"))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(row.action.label))
       .when(!!row.action.sub, (el) => el.child(div().flex_none().max_w("48%").truncate().text_size(11).text_color(t.dim).child(row.action.sub)));
+  }
+
+  viewSwitchEl(t, m) {
+    const mode = m.mode ?? this.viewMode;
+    const spaceCount = spaces().length;
+    const agentList = agents();
+    const needsYou = agentList.filter((a) => a.status === "blocked").length;
+    const seg = (id, label, count, alert) => h_flex().id(`jump-view-${id}`).h(24).px(9).rounded(5).gap(5).items_center()
+      .cursor_pointer().text_size(11)
+      .when(mode === id, (el) => el.bg(t.selected).text_color(t.foreground).font_semibold())
+      .when(mode !== id, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); this.setViewMode(id, cx); })
+      .child(label)
+      .child(div().text_size(10).text_color(mode === id ? t.muted : t.dim).child(String(count)))
+      .when(Boolean(alert), (el) => el.child(div().w(6).h(6).rounded_full().bg(t.blocked)));
+    return h_flex().flex_none().gap(2).p(2).rounded(7).bg(t.raised).items_center()
+      .child(seg("spaces", "Spaces", spaceCount, false))
+      .child(seg("agents", "Agents", agentList.length, needsYou > 0).tooltip(needsYou ? `${needsYou} agent${needsYou === 1 ? "" : "s"} need${needsYou === 1 ? "s" : ""} you` : "Show agents (Tab)"));
   }
 
   headerRowEl(t, row) {
@@ -1255,7 +1357,8 @@ export default class Jump extends View {
         const a = dest.agent;
         children.push(section("Agent"));
         children.push(title(dest.label));
-        const sub = statusLine(WORDS[a.status ?? ""] ?? a.status ?? "", dest.active ? "active" : "");
+        const dur = this.agentDuration(a.since);
+        const sub = statusLine(WORDS[a.status ?? ""] ?? a.status ?? "", dur ? `${dur} in state` : "", dest.active ? "active" : "");
         if (sub) children.push(sub);
         children.push(div().h(1).flex_none().bg(t.border).my(4));
         for (const r of [
@@ -1325,19 +1428,17 @@ export default class Jump extends View {
         v_flex().id("jump-list").size_full().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).gap(0).children(kids)
       ));
 
-    const agentCount = agents().length;
-    const countText = m.query
-      ? `${m.resultCount ?? 0} / ${m.totalCount ?? 0}`
-      : `${spaces().length} spaces · ${agentCount} agent${agentCount === 1 ? "" : "s"}`;
+    const inAgents = m.mode === "agents";
 
     const footer = this.note
       ? h_flex().flex_none().h(FOOT_H).px(12).gap(8).items_center().border_t_1().border_color(t.border).text_size(11).text_color(t.accent).child(this.note)
-      : h_flex().flex_none().h(FOOT_H).px(12).gap(14).items_center().border_t_1().border_color(t.border).text_size(11)
+      : h_flex().flex_none().h(FOOT_H).px(12).gap(12).items_center().border_t_1().border_color(t.border).text_size(11)
         .child(hint(t, "↑↓", "move"))
-        .child(hint(t, "↵", "jump"))
-        .when(!m.query, (el) => el.child(hint(t, "←→", "fold")))
+        .child(hint(t, "↵", inAgents ? "focus" : "jump"))
+        .child(hint(t, "⇥", inAgents ? "spaces" : "agents"))
+        .when(!inAgents && !m.query, (el) => el.child(hint(t, "←→", "fold")))
         .child(hint(t, "^p", "pin"))
-        .when(!m.query && m.pinned > 0, (el) => el.child(hint(t, "1–9", "pinned")))
+        .when(!inAgents && !m.query && m.pinned > 0, (el) => el.child(hint(t, "1–9", "pinned")))
         .child(hint(t, "^d", "close tab"))
         .child(hint(t, "esc", "close"));
 
@@ -1352,7 +1453,8 @@ export default class Jump extends View {
         h_flex().flex_none().h(PROMPT_H).px(12).gap(8).items_center().border_b_1().border_color(t.border)
           .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none().text_color(t.dim))
           .child(Input.new(this.input).flex_1().h_full().text_size(14).text_color(t.foreground))
-          .child(div().flex_none().text_size(11).text_color(t.dim).child(countText))
+          .when(!!m.query, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`${m.resultCount ?? 0} / ${m.totalCount ?? 0}`)))
+          .child(this.viewSwitchEl(t, m))
       )
       .child(
         h_flex().flex_1().min_h(0).items_start()
