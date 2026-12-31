@@ -29,7 +29,7 @@ const PROJECT_COLORS = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
 const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
 
 function cleanTitle(s) {
-  return (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
+  return (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[[!. ]+\] /, "").trim();
 }
 
 function byName(a, b) {
@@ -216,7 +216,6 @@ export default class Jump extends View {
     this.repoLoading = false;
     this.repoSeen = "";
     this.userHome = home();
-    this.snapKey = null;
     this.snapSeq = 0;
     this.snap = { key: null, loading: false, lines: [] };
     this.lastSelectedKey = null;
@@ -262,8 +261,8 @@ export default class Jump extends View {
       if (m.selected) this.activateRow(m.selected, cx);
     });
     this.input.focus();
-    cx.timer.after(300, () => { if (!this.closed) this.input.focus(); });
     if (!checking()) {
+      cx.timer.after(300, () => { if (!this.closed) this.input.focus(); });
       cx.spawn(async (cx) => this.loadStore(cx));
       cx.spawn(async (cx) => this.loadMachines(cx));
       this.loadRepos(cx);
@@ -281,16 +280,25 @@ export default class Jump extends View {
       const text = await readTextFile(appHome() + "/" + STORE_FILE);
       if (text) {
         const json = JSON.parse(text);
+        const rawPins = Array.isArray(json.pins) ? json.pins : [];
         const seenSlots = new Set();
-        const pins = Array.isArray(json.pins) ? json.pins.filter((p) => p && Number.isInteger(p.slot) && p.slot >= 1 && p.slot <= MAX_PINS && typeof p.key === "string").filter((p) => {
-          if (seenSlots.has(p.slot)) return false;
-          seenSlots.add(p.slot);
-          return true;
-        }) : [];
-        // One item per slot and per key.
         const seenKeys = new Set();
-        this.pins = pins.filter((p) => (seenKeys.has(p.key) ? false : (seenKeys.add(p.key), true))).sort((a, b) => a.slot - b.slot);
-        this.recents = Array.isArray(json.recents) ? json.recents.filter((k) => typeof k === "string") : [];
+        const pins = [];
+        for (const p of rawPins) {
+          if (!p || !Number.isInteger(p.slot) || p.slot < 1 || p.slot > MAX_PINS || typeof p.key !== "string") continue;
+          if (seenSlots.has(p.slot) || seenKeys.has(p.key)) continue;
+          seenSlots.add(p.slot);
+          seenKeys.add(p.key);
+          pins.push({
+            slot: p.slot,
+            key: p.key,
+            kind: typeof p.kind === "string" ? p.kind : "",
+            label: typeof p.label === "string" ? p.label : p.key,
+          });
+        }
+        this.pins = pins.sort((a, b) => a.slot - b.slot);
+        const recents = Array.isArray(json.recents) ? json.recents.filter((k) => typeof k === "string") : [];
+        this.recents = [...new Set(recents)].slice(0, RECENT_HISTORY);
       }
     } catch { /* start with empty pins */ }
     cx.notify();
@@ -313,9 +321,9 @@ export default class Jump extends View {
 
   persist(cx) {
     if (checking()) return;
-    const text = this.storeText();
+    const task = saveStoreText(this.storeText());
     cx.spawn(async (cx) => {
-      const ok = await saveStoreText(text);
+      const ok = await task;
       if (!ok) {
         this.note = `Could not save ${STORE_FILE}`;
         cx.notify();
@@ -624,7 +632,7 @@ export default class Jump extends View {
         rows.push(header("Actions", headerN++));
         for (const a of data.actions) rows.push(actionRow(a));
       }
-      return { rows, destMap, data, query };
+      return { rows, destMap, data, query, pinned: pins.length };
     }
 
     const scored = [];
@@ -645,6 +653,7 @@ export default class Jump extends View {
     return {
       rows: scored.map((s) => s.row), destMap, data, query,
       resultCount: scored.length, totalCount: data.dests.length + data.actions.length,
+      pinned: pins.length,
     };
   }
 
@@ -823,8 +832,7 @@ export default class Jump extends View {
 
   ensureSnapshot(dest, cx) {
     const key = dest?.key ?? null;
-    if (this.snapKey === key) return;
-    this.snapKey = key;
+    if (this.snap.key === key) return;
     this.snapSeq++;
     const seq = this.snapSeq;
     this.snap = { key, loading: false, lines: [] };
@@ -1001,7 +1009,7 @@ export default class Jump extends View {
         if (ags.length) {
           children.push(section("Agents"));
           for (const a of ags.slice(0, 8)) {
-            const label = cleanTitle(a.title) || a.program?.name || "Agent";
+            const label = cleanTitle(a.title) || a.program?.name || a.app || "Agent";
             children.push(listLine(label, a.program?.name && a.program.name !== label ? a.program.name : "", a.status));
           }
           if (ags.length > 8) children.push(dim(`+${ags.length - 8} more agents`, 11));
@@ -1103,7 +1111,7 @@ export default class Jump extends View {
         .child(hint(t, "↑↓", "move"))
         .child(hint(t, "↵", "jump"))
         .child(hint(t, "^p", "pin"))
-        .when(!m.query && this.pins.length > 0, (el) => el.child(hint(t, "1–9", "pinned")))
+        .when(!m.query && m.pinned > 0, (el) => el.child(hint(t, "1–9", "pinned")))
         .child(hint(t, "^d", "close tab"))
         .child(hint(t, "esc", "close"));
 

@@ -81,7 +81,9 @@ a destination jumps and closes. Clicking a row does the same.
   `~/.config/herdr-app/jump.json` (`appHome()/jump.json`), schema:
   `{"pins":[{"slot":1,"key":"space:<id>","kind":"space","label":"..."}],"recents":["space:<id>", ...]}`.
   Dest keys are `space:<space id>`, `tab:<tab id>`, `agent:<agent address>`.
-  Loading validates integer slots 1–9, unique slot/key, string keys.
+  Loading keeps the first valid pin per slot and per key, validates integer
+  slots 1–9 and string keys, and normalizes recents to unique strings capped
+  at the 12-entry history.
 - **Recents**: jumping records the destination key at the front, de-dupes
   and keeps the latest 12; browse shows the first six that resolve and are
   not pinned. Actions do not enter recents. Recents/pins for closed
@@ -112,7 +114,7 @@ a destination jumps and closes. Clicking a row does the same.
 
 ## Built from
 
-- `mods/jump/main.js` (~1130 lines, a `View` subclass), `mods/jump/mod.json`
+- `mods/jump/main.js` (~1140 lines, a `View` subclass), `mods/jump/mod.json`
   and `keys.json` (`global.ctrl-shift-k` → `mod.open:jump`).
 - Imports: `View`, `div`, `svg` from `gpui-kit`; `v_flex`, `h_flex`,
   `InputState`, `Input`, `ScrollHandle` from `gpui-base`; `spaces`, `panes`,
@@ -185,5 +187,6 @@ a destination jumps and closes. Clicking a row does the same.
 - Parser/UI labels: unnamed worktrees show branch or folder basename;
   unnamed numeric tabs show `<n> · <program>` so multiple tabs are
   distinguishable; main checkout gets `main checkout` in fields/preview.
-- Checking mode reports one stranded `cx.timer.after` warning from the
-  focus/refocus timers; `herdr-app check mods/jump` still passes.
+- Checking mode reports no warnings: the 300 ms focus timer is only scheduled
+  outside `checking()`, and the ctrl+d refocus timer is only armed from a key
+  handler.
