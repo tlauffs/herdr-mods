@@ -46,8 +46,10 @@ heavy on a large popup).
   `HEAD_H + 10` (36 px) tall and bottom-aligned with `pb(7)` so every section
   label (`Pinned`, `Recent`, `Spaces`, agent sections) has ~18 px of
   breathing room above it (including `Pinned` under the prompt hairline) and
-  ~7 px below it, without adding divider lines. Non-first machine dividers
-  also get `mt(8)` above their bottom hairline. Selected row background with
+  ~7 px below it, without adding divider lines. Machine dividers get `mt(8)`
+  above their bottom hairline only when the previous row is not another
+  header (`m.rows[i - 1].rowType !== "header"`) so the first machine header
+  under `Spaces` keeps the same tight 7 px bottom spacing as `Pinned`. Selected row background with
   an accent left border (2 px), no selection bar on headers. Unselected `rowShell` left accent border is `t.background` so it
   blends invisibly into the unified surface (only the selected row shows the
   `t.accent` 2 px bar). Preview pane explicitly sets `bg(t.background)` and a

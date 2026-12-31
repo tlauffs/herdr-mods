@@ -1488,7 +1488,7 @@ export default class Jump extends View {
       const sel = m.selected && row.key === m.selected.key && row.rowType !== "header";
       kidIndex.set(row.key, kids.length);
       if (sel) selectedKid = kids.length;
-      if (row.rowType === "header") kids.push(row.machineHeader ? this.machineHeaderEl(t, row, i > 0) : this.headerRowEl(t, row));
+      if (row.rowType === "header") kids.push(row.machineHeader ? this.machineHeaderEl(t, row, i > 0 && m.rows[i - 1].rowType !== "header") : this.headerRowEl(t, row));
       else if (row.rowType === "repo") kids.push(this.repoRowEl(t, row, sel, cx));
       else kids.push(this.destRowEl(t, row, sel, cx));
     });
