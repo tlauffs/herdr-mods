@@ -9,7 +9,7 @@ key of its own.
 
 | Mod | What it does |
 | --- | --- |
-| [`better-picker`](better-picker/) | Telescope-style switcher and agent dashboard — Spaces tree and priority-sorted Agents view (`Tab`), fuzzy search, persistent pins on `1`–`9` slots plus Herdr native agent pins (`Ctrl+P`), inline rename and a live text preview. |
+| [`better-picker`](better-picker/) | Telescope-style switcher and agent dashboard — Spaces tree and priority-sorted Agents view (`Tab`), fuzzy search, per-host New space actions, persistent pins on `1`–`9` slots plus Herdr native agent pins (`Ctrl+P`), inline rename and a live text preview. |
 | [`wt`](wt/) | (WIP) Worktree hub — keyboard access to a repo's git worktrees: list, open, new, remove, prune. |
 
 ## Better Picker previews
@@ -26,3 +26,6 @@ aren't reviewed by Herdr — your agent reads every file before it adds one.
 
 Repo topic: `herdr-mod`. Each mod shows up at
 `herdr.dev/mods/<owner>/<repo>--<folder>` within the hour of pushing.
+
+Working on a mod (including the mirror between this repo and the author's
+`~/.dotfiles` stow setup)? Read [`AGENTS.md`](AGENTS.md) first.

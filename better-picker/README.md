@@ -10,7 +10,7 @@ Herdr's default switcher gets you to a space or tab, but when you are juggling s
 
 Better Picker has two views under one key:
 
-- **Spaces** — a tree of spaces, git worktrees (`main` / `worktree` badges), tabs and nested agents grouped by repo, with `1–9` pin slots, recents, remote machine dividers and foldable groups.
+- **Spaces** — a tree of spaces, git worktrees (`main` / `worktree` badges), tabs and nested agents grouped by repo, with `1–9` pin slots, recents, remote machine dividers, foldable groups and an **Actions** section for creating a new space on any host.
 - **Agents** — a triage view sorted by Herdr's real agent statuses (`Needs you` → `Working` → `Done` → `Idle`), with native Herdr agent pins, time-in-state and machine chips for remote agents.
 
 The preview pane on the right shows metadata plus a live-updating terminal text snapshot so you can read what an agent is doing or which permission prompt it is waiting on *before* jumping over.
@@ -20,7 +20,7 @@ The preview pane on the right shows metadata plus a live-updating terminal text 
 ## Binds inside the picker
 
 - `↑` `↓` — move and wrap (headers and machine labels are skipped)
-- `Enter` — jump and close; fold on a repo group
+- `Enter` — jump and close; fold on a repo group; on an Actions row create a space on that host and close
 - `Tab` — switch Spaces ↔ Agents (keeps prompt focus and your filter text)
 - `←` `→` — fold / unfold a repo group or space row
 - `1`–`9` — on an empty prompt in Spaces view, jump straight to that pinned slot
@@ -28,6 +28,13 @@ The preview pane on the right shows metadata plus a live-updating terminal text 
 - `Ctrl+R` — rename space or tab inline without closing (cursor starts at end of current name; `Enter`/`Tab` saves, `Ctrl+R` again cancels)
 - `Ctrl+D` — close the selected tab and stay in the picker
 - Typing — fuzzy multi-field filter across names, branches, folders, programs, machines and status words (`needs you`, etc.)
+
+## Creating a space on any host
+
+- Open the picker in **Spaces** view: the **Actions** section at the bottom lists **New space** (`This computer`) plus **New space on `<host>`** for every known non-temporary machine — including hosts that don't have any open spaces yet. Select one and press `Enter` (or click it): the picker closes and Herdr creates and focuses the new space on that host with its default shell.
+- **Quick filter**: type `new <host>` (for example `new hetzner` or `new local`) — action rows join search results only when your query includes `new`, `create`, `add` or `+…`, so ordinary `space` or host searches stay clean. The `results / total` counter always counts destinations only.
+- **Machine headers**: when remote spaces exist, each connected machine divider (`This computer` and remote hosts) also has a small `+` button on the right that creates a space on that host straight away.
+- Creation calls Herdr's `space.new { machine }` explicitly for the chosen machine (`""` for This computer), so a space for a remote host never lands on your focused machine by accident. Start folder follows Herdr's default (focused terminal's folder when on the same machine, otherwise that machine's home).
 
 ## Install
 
@@ -58,5 +65,6 @@ Not reviewed by Herdr. Full brief is in [`RECIPE.md`](RECIPE.md). In short:
 
 - Runs `git rev-parse --path-format=absolute --git-common-dir --show-toplevel` per space (locally and on a space's machine, 8s timeout) to detect repo groups and worktrees. Requires git 2.31+; spaces where git is unavailable simply appear as ungrouped spaces. Needs no git to jump.
 - Calls `hc machine ls --json` for machine connection state and `hc read` as a fallback when `terminalRows()` has no attached view.
+- Runs Herdr's `space.new { machine }` command only when you activate a New space action row or click a machine header `+` button.
 - Writes `jump.json` in Herdr's app home (`~/.config/herdr-app/jump.json`) for slot pins and recents (store filename kept from the project's original `jump` working title).
 - Uses Herdr's shared `space.colors` key (same palette as the sidebar and shipped `picker`) and the shipped `workspace-chrome` SVG icons. No network access, no bundled dependencies.

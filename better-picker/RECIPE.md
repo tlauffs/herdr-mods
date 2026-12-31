@@ -1,6 +1,6 @@
 # Better Picker
 
-A Telescope-style fuzzy switcher and agent dashboard for Herdr: jump between spaces, worktrees and tabs or switch to an Agents view on Tab, with 1–9 quick jump pins, live terminal preview and inline rename.
+A Telescope-style fuzzy switcher and agent dashboard for Herdr: jump between spaces, worktrees and tabs or switch to an Agents view on Tab, with 1–9 quick jump pins, per-host New space actions, live terminal preview and inline rename.
 
 ![Better Picker](preview.png)
 
@@ -21,7 +21,8 @@ A Telescope-style fuzzy switcher and agent dashboard for Herdr: jump between spa
   input (`Jump to space, worktree, tab or agent…`, 14 px, no inner box), and
   on the right:
   - when the prompt is non-empty, a dim `results / total` count (`total` is
-    all destinations in Spaces mode, agents only in Agents mode);
+    all destinations in Spaces mode, agents only in Agents mode; action rows
+    never count toward either number);
   - a segmented **Spaces / Agents** switch: two small pills `Spaces N` and
     `Agents M` (N = space count, M = agent count) inside a thin `border`
     outline track, active segment filled with `selected` and semibold. A 6 px
@@ -68,6 +69,17 @@ A Telescope-style fuzzy switcher and agent dashboard for Herdr: jump between spa
     if remote, a small accent `pin.svg` icon if the agent is Herdr-pinned, and
     time-in-state right-aligned in a 36 px `dim` slot (`<1m`, `Nm`, `Nh` or
     `Nd`).
+  - **New space action rows**: flat row layout with a `plus.svg` (14 px) lead
+    in an 18 px slot (`accent` when selected, else `muted`), 13 px label
+    (`New space` for local, `New space on <machine>` for remote), optional
+    adjacent 11.5 px `muted` sub text (`This computer` for local; empty when a
+    remote host is connected, or its non-connected state text such as
+    `needs login` when offline), and the remote `server.svg` machine chip on
+    the right for remote rows.
+  - **Machine header `+` button**: on machine divider headers for connected
+    hosts (local `This computer` and connected remote machines), a 20×20
+    rounded hover button after `N spaces` with an 11 px `plus.svg` icon and
+    tooltip `New space on <label>` (omitted on disconnected remote headers).
   - **Pins on screen**:
     - In Spaces browse with an empty prompt, pinned destinations appear in a
       `Pinned` section at the very top. Each pinned shortcut row leads with a
@@ -91,7 +103,8 @@ A Telescope-style fuzzy switcher and agent dashboard for Herdr: jump between spa
   it, up to 96 lines of terminal text render bottom-anchored so the newest
   line sits at the bottom padding, in 10.5 px monospace (`muted` color).
 - **Footer** (34 px, under the left column only, top `border` hairline):
-  - Normal hints: `↑↓ move`, `↵ jump` (`↵ focus` in Agents mode), `⇥ agents`
+  - Normal hints: `↑↓ move`, `↵ jump` (`↵ focus` in Agents mode, `↵ create`
+    when a New space action row is selected in Spaces mode), `⇥ agents`
     (`⇥ spaces` in Agents mode), `←→ fold` (Spaces mode with empty prompt
     only), `^r rename` (`^r rename tab` in Agents mode), `^p pin`, `1–9 pinned`
     (Spaces browse only, when pins exist), `^d close tab`, `esc close`.
@@ -105,8 +118,10 @@ A Telescope-style fuzzy switcher and agent dashboard for Herdr: jump between spa
 ## How it behaves
 
 The picker has two modes, **Spaces** and **Agents**, and opens in Spaces
-mode by default (overlay props `mode: "agents"` and optional `select` destination
-row key preselect the view and row when opened programmatically, e.g.
+mode by default (overlay props `mode: "agents"` and optional `select` row key
+preselect the view and row when opened programmatically — `select` accepts a
+destination key like `"space:<id>"` or an action key like
+`"action:new-space:<machine>"`, e.g.
 `openOverlay({ mod: "better-picker", kind: "popup", props: { mode: "agents" } })`). `Tab` (with no Ctrl/Alt/Super modifier; Shift
 allowed) toggles
 between them, as does clicking either switch segment. Switching keeps focus
@@ -132,13 +147,15 @@ Sections in order (all optional sections hidden when empty):
      state text such as `needs login` / `unreachable` when `hc machine ls`
      reports a non-`connected` state), and `N spaces` dim on the right.
      Machine labels are non-selectable headers: arrow keys skip them and
-     clicks, `Enter` and `←`/`→` do nothing on them. When all spaces are
-     local, there are no machine labels and repo groups / lone spaces sit
-     directly under `Spaces`.
+     clicks on the header row itself, `Enter` and `←`/`→` do nothing on
+     them. The only click target inside a machine header is its `+` button
+     (shown on connected hosts), which creates a space on that machine.
+     When all spaces are local, there are no machine labels and repo groups /
+     lone spaces sit directly under `Spaces`.
    - **Repo groups** appear whenever 2+ spaces share the same Git common dir
      and machine. They start unfolded and toggle on click, `Enter` or `←`/`→`
      (`←` collapses, `→` expands the selected repo or space row; does nothing
-     on Pinned/Recent shortcut rows). Main checkout sorts first inside a repo
+     on Pinned/Recent shortcut rows or action rows). Main checkout sorts first inside a repo
      group, labeled by space name when explicitly named, otherwise branch or checkout folder basename,
      others by branch/checkout folder. Lone/top-level spaces show `s.name`.
      Fold state is per open picker session only.
@@ -148,7 +165,20 @@ Sections in order (all optional sections hidden when empty):
    - **Space folding**: clicking a space's chevron folds/unfolds just that
      space's tabs/agents without jumping. Clicking anywhere else on a space
      row jumps.
-   - There are **no action/create rows** anywhere in browse or search.
+4. **Actions** — always present at the bottom of Spaces browse (after Spaces):
+   one selectable `rowType: "action"` row per host for **New space only**
+   (there is no `New tab` action row):
+   - **Hosts**: `This computer` (`machine: null`) first, then every non-temporary
+     machine sorted by `localeCompare` — the union of `machineRecords` (from
+     `hc machine ls --json`, filtering `temporary`), `machines()` names and
+     `spaces()` `s.machine` values. Hosts with **zero open spaces** still get a
+     row. `hc machine ls` loads in `init` (when `!checking()`) and refreshes
+     every 10 s via `pollSnapshot` while open in Spaces mode.
+   - **Rows**: `rowType: "action"`, unique key `action:new-space:local` or
+     `action:new-space:<machine>`, `action: { key, type: "new-space", machine,
+     label, sub, connected, fields }`. All action rows are selectable by
+     `↑`/`↓` and clicks, are never slot-badged/pinnable, and `←`/`→`, `Ctrl+P`,
+     `Ctrl+R` and `Ctrl+D` never pin, rename or close a tab on them.
 
 ### Agents mode
 
@@ -174,9 +204,27 @@ Sections in order (all optional sections hidden when empty):
 
 ### Search (Spaces mode, query non-empty)
 
-- Flat list of all destinations (every space, tab and agent) scored against
-  the query, sorted best score first, then label. No headers or machine
-  labels, so a weaker local match never ranks above a stronger remote one.
+- Flat list of matching destinations (every space, tab and agent) scored
+  against the query, sorted best score first, then label. No headers or
+  machine labels, so a weaker local match never ranks above a stronger remote
+  one. (Agents-mode search never includes actions.)
+- **New space action rows in search**: included **only** when the query
+  contains a create-intent token — a whitespace-separated token equal to
+  `new`, `create` or `add` (case-insensitive) or starting with `+`. Plain
+  queries such as `space` or `gaming` match destinations only. When intent is
+  present, matching action rows are scored with `scoreFields` on their action
+  `fields` and interleaved in the same score-descending list (ties by label),
+  with no section header:
+  - Local action fields: `New space` (1.8), `new space on this computer` (1.6),
+    `new space` (1.4), `new local space` (1.2), `create space here` (1.2),
+    `this computer local here` (0.8).
+  - Remote action fields: label `New space on <m>` (1.8), `new space on <m>`
+    (1.8), `new <m>` (1.4), `create space on <m>` (1.4), `<m>` (0.9),
+    `new space` (1.0), `create add space host machine` (0.8).
+- **Prompt count**: `results / total` counts destinations only (`resultCount`
+  = matching destination rows before action rows are added, `totalCount` =
+  total destination count `data.dests.length`), so action rows never make
+  `results` exceed `total`.
 - **Fields and weights** (each field's weighted best score is taken per token):
   - Space: label 2.2, space name 1.9, breadcrumb `repo › branch` / name 1.9,
     branch 1.5, repo group name (when grouped) 1.4, `s.folder`, live folder
@@ -218,13 +266,32 @@ Sections in order (all optional sections hidden when empty):
   count (headers/dividers are never selectable). `move` reveals the row and
   clears notes. `j`/`k` are normal filter characters, not navigation.
   `Enter` on a repo row folds/unfolds it; on a space/tab/agent destination
-  jumps. Mouse hover sets `hover` background. Clicking a row jumps (or folds
-  a repo, or toggles fold on a space's chevron); while renaming, row clicks
-  are ignored (and ignored for 150 ms after a rename-blur cancel).
+  jumps; on a New space action row creates a space on that host. Mouse hover
+  sets `hover` background. Clicking a row jumps (or folds a repo, toggles fold
+  on a space's chevron, or creates a space on an action row); while renaming,
+  action and destination row clicks are ignored (and ignored for 150 ms after
+  a rename-blur cancel).
 - **Jumping**: records destination key at the front of recents (de-duped,
   capped at 12 history entries), awaits saving `jump.json` to disk, then
   closes the overlay and runs `space.select {id}` (space), `tab.select {id}`
   (tab) or `agent.focus {terminal: address}` (agent).
+- **New space creation (`performAction`)**: activating a New space action row
+  (`Enter` via input `submit`, or click) or clicking a machine header `+`
+  button calls `performAction({ type: "new-space", machine })` (`machine` is
+  `null` for This computer, otherwise the machine name). It returns early if
+  `this.leaving` or `this.closed` (so a double activation cannot create two
+  spaces), then sets `leaving = true`, calls `cx.stop_propagation()`, closes
+  the picker (`this.close()`) and **synchronously** runs
+  `run("space.new", { machine: action.machine || "" })`:
+  - `machine: ""` is passed explicitly for This computer so Herdr never falls
+    back to the focused space's machine.
+  - No `name` or `folder` is passed: Herdr names the space after its first
+    terminal and starts terminals in the focused terminal's folder when on
+    the same machine (otherwise that machine's home, with Herdr's built-in
+    fallback to home if an inherited folder fails). Herdr shows the new space
+    at once and its native toast reports offline/login failures.
+  - Never touches `jump.json` or recents, and does not close or jump to any
+    existing space first.
 - **Pins (`Ctrl+P`)**:
   - **Spaces mode**: toggles a jump slot pin in `jump.json`. New pins take the
     lowest free slot 1–9; existing keep their slot; unpin frees it. A pin whose
@@ -277,6 +344,15 @@ Sections in order (all optional sections hidden when empty):
   - Repo group: section `Repository`, repo name, count, list of up to 10 member
     spaces with role/branch and status, then `Machine` row. No terminal
     snapshot on repo rows.
+  - Action row: section `New space`, action label title, dim line
+    `Creates a space on <machine|this computer>`, `Machine` and `Folder` meta
+    rows, and two dim explanation lines (`Opens with the default shell in a
+    new tab.` / `Same-machine folder, else machine home.`). `Folder` preview
+    shows `focused()?.cwd` (fallback active/focused space `folder`, `~`
+    folded for local) when the focused space is on the same machine as the
+    target, else `~` (machine home). No terminal snapshot on action rows
+    (`selectedDest` returns `null` for non-`dest` rows, so `ensureSnapshot`
+    clears and `pollSnapshot` returns early).
   - Space: section `Main checkout space` / `Worktree space` / `Space`, crumb,
     status/active line, `Folder`, `Branch` (omitted when equal to label),
     `Space` (when named differently inside a group), `Machine` (`s.machine` or
@@ -307,7 +383,7 @@ Sections in order (all optional sections hidden when empty):
 
 - **Package layout** (one mod folder plus root `keys.json` snippet; no
   relative JS imports — one self-contained script):
-  - `mods/better-picker/main.js` (~1600 lines, single `View` subclass with section
+  - `mods/better-picker/main.js` (~1750 lines, single `View` subclass with section
     banners; no `tsconfig` or `.d.ts` needed at runtime).
   - `mods/better-picker/mod.json`:
 
@@ -335,9 +411,9 @@ Sections in order (all optional sections hidden when empty):
 
 - **Imports**: `View`, `div`, `svg` from `gpui-kit`; `v_flex`, `h_flex`,
   `InputState`, `Input`, `ScrollHandle` from `gpui-base`; `spaces`, `panes`,
-  `agents`, `run`, `props`, `closeOverlay`, `readTextFile`, `writeTextFile`,
-  `appHome`, `home`, `exec`, `hc`, `checking`, `theme`, `settings`, `shared`,
-  `setShared`, `terminalRows` from `herdr`. Also reads global
+  `agents`, `machines`, `focused`, `run`, `props`, `closeOverlay`, `readTextFile`,
+  `writeTextFile`, `appHome`, `home`, `exec`, `hc`, `checking`, `theme`, `settings`,
+  `shared`, `setShared`, `terminalRows` from `herdr`. Also reads global
   `window.viewport_size()` (wrapped in try/catch for check mode) and uses
   `cx.timer.after`, `cx.timer.every`, `cx.spawn`, `cx.notify`,
   `cx.focus_handle()`, `cx.stop_propagation()` on context objects and
@@ -366,18 +442,20 @@ Sections in order (all optional sections hidden when empty):
     assigned least-used color per non-`~` space; `~` space uses theme `dim`).
   - Shipped `mods/workspace-chrome` SVGs only (no bundled images or fonts, no
     third-party mod assets): `search.svg`, `branch.svg`, `terminal.svg`,
-    `folder.svg`, `monitor.svg`, `server.svg`, `pin.svg`, `chevron-down.svg`,
-    `chevron-right.svg`.
+    `folder.svg`, `monitor.svg`, `server.svg`, `pin.svg`, `plus.svg`,
+    `chevron-down.svg`, `chevron-right.svg`.
 - **Herdr commands called via `run`**: `space.select`, `tab.select`,
-  `agent.focus`, `tab.close`, `space.rename`, `tab.rename`, `terminal.pin`;
-  plus `closeOverlay(props().overlay)` from `herdr` in `close()`.
+  `agent.focus`, `tab.close`, `space.rename`, `tab.rename`, `terminal.pin`,
+  `space.new`; plus `closeOverlay(props().overlay)` from `herdr` in `close()`.
   Keybinding invokes `mod.open:better-picker`. Programs invoked: `git` (via `exec`) and
   `hc` (via `herdr`'s `hc()` helper: `hc machine ls --json`, `hc read`).
 - **Disclosure / footprint**: no network calls. Executes `git` locally or on
   a remote machine (`on: space.machine`) to detect repos, and `hc machine ls`
   / `hc read` to list machine states and read terminal output. Writes
   `jump.json` in Herdr's app home (`appHome() + "/jump.json"`) and updates the
-  Herdr-managed `"space.colors"` shared key. Touches no other files, processes
+  Herdr-managed `"space.colors"` shared key. Runs `space.new {machine}` (local
+  `""` or remote machine) only when the user activates a New space action row
+  or clicks a machine header `+` button. Touches no other files, processes
   or mods.
 
 ## Watch out
@@ -400,13 +478,24 @@ Sections in order (all optional sections hidden when empty):
   `pinSlot: null` on Spaces tree rows, Agents dashboard rows (both browse and
   agent search) and `agentDash` rendering so slot badges never replace status
   glyphs there.
-- **Header rows and `selectable`**: filter selectable rows strictly with
-  `r.rowType !== "header"`. Machine labels must use `rowType: "header"` (with
-  `machineHeader: true` and a unique `header:machine:…` key) — never a
+- **Header rows, action rows and `selectable`**: filter selectable rows strictly
+  with `r.rowType !== "header"`. Machine labels must use `rowType: "header"`
+  (with `machineHeader: true` and a unique `header:machine:…` key) — never a
   separate selectable row type — or they will be selectable and their preview
-  branch can fail. Only jumpable `dest` rows (`rowType === "dest"`) carry
-  `dest`; `previewPane` handles `repo` rows and `dest` rows (plus a safe
-  `Nothing selected` fallback), never a machine row.
+  branch can fail. New space action rows intentionally use `rowType: "action"`
+  (so they **are** selectable) and carry `action`, not `dest`; their keys
+  (`action:new-space:…`) never collide with destination, pin, recent, repo or
+  header keys. `previewPane` handles `repo` rows, `action` rows and `dest`
+  rows (plus a safe `Nothing selected` fallback), never a machine row.
+- **Never omit `machine` on scripted `space.new` from the picker**: Herdr's
+  `space.new` defaults `machine` to the focused space's machine for keys and
+  clicks. Always pass `{ machine: m || "" }` explicitly from action rows and
+  header `+` clicks so `New space` on This computer never accidentally creates
+  the space on whatever remote machine happens to be focused, and a remote
+  action never creates locally. Also close the picker before calling
+  `space.new` (synchronously in `performAction`, not in an un-awaited async
+  task — closing cancels overlay tasks) so Herdr's new space cleanly takes
+  focus.
 - **Hoist `previewPane` local helpers to the top**: keep `meta`, `statusLine`,
   `title`, `dim`, `section`, `listLine` declared at the top of `previewPane`
   outside `if/else` branches. A helper declared inside `else if (dest)` called
@@ -462,7 +551,7 @@ Sections in order (all optional sections hidden when empty):
 
 ## Done when
 
-All of these pass on a clean install (copy `mods/jump` into a mods folder,
+All of these pass on a clean install (copy `mods/better-picker` into a mods folder,
 merge `keys.json` with consent, then run from there):
 
 1. **Static and check-mode validation**:
@@ -474,24 +563,29 @@ merge `keys.json` with consent, then run from there):
    - `node --input-type=module --check < mods/better-picker/main.js` passes syntax check.
    - `mod.json` and `keys.json` parse as JSON and match the exact objects in
      **Built from**; every `mods/workspace-chrome/*.svg` path referenced in
-     `main.js` (plus `monitor.svg`, `server.svg`, `chevron-down.svg`,
-     `chevron-right.svg` from dynamic templates) exists under shipped
+     `main.js` (plus `monitor.svg`, `server.svg`, `plus.svg`,
+     `chevron-down.svg`, `chevron-right.svg`) exists under shipped
      `mods/workspace-chrome/`.
 2. **Open and close**: run `herdr-app do mod.open --name better-picker` (with focus on
    Herdr). Within 1.5 s `herdr-app status` lists `"better-picker"` in `overlays` and
    `errors: []`. Sending `Escape` closes it (`overlays: []`). Pressing the
    merged shortcut (`Ctrl+Shift+K` if assigned) opens it too.
-3. **Spaces tree and keyed selection**: open with an empty prompt. No `Actions`
-   section or `New space`/`New tab` rows appear anywhere (browse or search).
-   Press `↓` 24 times through the bottom wrap-around: highlight advances row
-   by row and never bounces between a Recent/Pinned shortcut and its duplicate
-   tree row. `↑` wraps upward. Section headers and machine labels never receive
-   the selected highlight.
+3. **Spaces tree, Actions section and keyed selection**: open with an empty
+   prompt. Initial selection is still the active destination (never an action
+   row). At the bottom of the list, after `Spaces`, is an `Actions` section
+   containing `New space` (`This computer` sub) followed by `New space on
+   <machine>` for every non-temporary machine (including connected hosts with
+   no open spaces) — never a `New tab` row. Press `↓` enough times to pass
+   through the bottom wrap-around: highlight advances row by row (including
+   onto action rows), wraps to the top, and never bounces between a
+   Recent/Pinned shortcut and its duplicate tree row. `↑` wraps upward.
+   Section headers and machine labels never receive the selected highlight.
 4. **Folding and tree search**: with an empty prompt on a space row with tabs,
    `←` hides its tabs/agents and shows `chevron-right` while keeping selection
-   on that space; `→` restores them. `←`/`→` on `Pinned` rows do nothing.
-   Typing `space` shows only destinations (`results / total` total = destination
-   count, never including actions).
+   on that space; `→` restores them. `←`/`→` on `Pinned` and action rows do
+   nothing. Typing `space` (no create-intent token) shows only destinations,
+   with no action rows and `results / total` equal to matching destinations /
+   total destinations.
 5. **Mode switch and Agents dashboard**: `Tab` switches to Agents mode
    (`Agents` segment active, footer shows `↵ focus` and `⇥ spaces`); `Tab`
    again returns to Spaces mode with prompt input still focused. With two or
@@ -512,3 +606,21 @@ merge `keys.json` with consent, then run from there):
    Agents mode press `Ctrl+P` on an agent — Herdr's `a.pinned` for that agent
    toggles (pin icon shown in Agents view) and `jump.json` is unchanged.
    Restore any pins changed during testing.
+8. **New space creation per host**:
+   - In Spaces search, typing `new <host>` for a remote machine `<m>` shows
+     `New space on <m>` as a result (and `resultCount`/`totalCount` still
+     reflect destinations only); selecting it shows the `New space` preview
+     with `Machine` = `<m>` and footer `↵ create`. `jump.json` mtime/content is
+     unchanged.
+   - With a remote space currently active, press `Ctrl+Shift+K`, type `new`
+     (or `new space`), select the first action `New space` (`This computer`)
+     and press `Enter`: the picker closes and `herdr-app ls` shows a new
+     space with `"machine": null` (this computer, not the remote machine),
+     active. Close it with
+     `herdr-app do space.close --id <new-id> --confirmed true`.
+   - Repeat with `New space on <m>` for a connected remote host `<m>`:
+     `herdr-app ls` shows a new space with `"machine": "<m>"` (on that host).
+     Close it the same way afterwards.
+   - With multiple machines present, machine headers show `+` for connected
+     hosts; header rows themselves still cannot be selected or focused by
+     `↑`/`↓` or `Enter`.
