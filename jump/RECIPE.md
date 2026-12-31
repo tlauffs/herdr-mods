@@ -39,32 +39,47 @@ Browse (empty prompt) has these sections in order:
 2. **Recent** — up to six resolved recent destinations, newest first,
    excluding anything already pinned; duplicate/unresolved keys are skipped.
 3. **Spaces** — the full tree of spaces, tabs and agents; pins/recents are
-   shortcuts and do not remove rows from this tree. Spaces are grouped by
-   git repo (`▾ repo · N spaces`); repo groups start unfolded by default and
-   toggle on Enter or click. Grouped spaces are indented under the repo:
-   the main checkout carries a `main` badge and an avatar, other checkouts
-   carry a `worktree` badge and branch icon. Lone/top-level spaces are root
-   rows with a `space` badge. Every space's tabs are nested under it
-   (terminal icon, tab label, active dot/status), including tabs that hold
-   agents; agents nest under their tab with status glyph, label and program
-   when it differs from the label. Monospace tree connectors (├─ / └─ / │)
-   and indentation show the hierarchy. Every space row that has tabs also
-   shows a chevron between the connector and the icon (all tree rows reserve
-   the 12 px slot so icons align). Clicking a space chevron folds/unfolds
-   just that space's tabs/agents without jumping; clicking elsewhere on a
-   space row still jumps. `←` collapses and `→` expands the selected repo
-   or space row (browse mode, empty prompt only). Fold state is
-   view-instance state (`toggled` map for repos, `foldedSpaces` set for
-   spaces) and resets on close.
+   shortcuts and do not remove rows from this tree. **When at least one space
+   is on a remote machine** (`s.machine` set), machine label/divider headers
+   come first: `This computer` (monitor icon) for local spaces, then remote
+   machines sorted by name (`server.svg`, name as typed in Herdr). Each is a
+   non-selectable `rowType: "header"` row (`machineHeader: true`, 28 px with
+   a bottom border) showing the label in semibold, a green `t.ansi2` dot for
+   connected remote machines (dim dot plus `needs login` / `unreachable`
+   text when `hc machine ls` reports a non-`connected` state), and `N spaces`
+   on the right. Machine headers cannot be selected, clicked or folded —
+   Up/Down skip them and `←`/`→` do not act on them. Repo groups (`repo ·
+   N spaces`, folder icon, chevron) and lone spaces sit under their machine
+   header. When every space is local, there are no machine headers and repo
+   groups / lone spaces sit directly under `Spaces` as before. Repo groups start
+   unfolded by default and toggle on Enter or click. Grouped spaces show the
+   main checkout with a `main` badge and an avatar, other checkouts with a
+   `worktree` badge and branch icon. Lone/top-level spaces carry a `space`
+   badge. Every space's tabs are nested under it (terminal icon, tab label,
+   active dot/status), including tabs that hold agents; agents nest under
+   their tab with status glyph, label and program when it differs from the
+   label. Monospace tree connectors (├─ / └─ / │) and indentation show the
+   hierarchy. Machine identity is not repeated in space row `sub` (machine
+   sections carry it); lone spaces still show non-machine `sub` context such
+   as branch. Every space row that has tabs shows a chevron between the
+   connector and the icon (all tree rows reserve the 12 px slot so icons
+   align). Clicking a space chevron folds/unfolds just that space's
+   tabs/agents without jumping; clicking elsewhere on a space row still
+   jumps. Repo rows toggle on click or Enter. `←` collapses and `→` expands
+   the selected repo or space row (browse mode, empty prompt only; on
+   shortcut rows `←`/`→` do nothing). Fold state is view-instance state
+   (`toggled` map for repos, `foldedSpaces` set for spaces) and resets on
+   close.
 4. **Actions** — `New tab` (active space), `New space` (this computer), and
    `New space on <machine>` for each connected, non-temporary machine.
 
 Typing switches to a flat search list: every destination (all spaces, tabs
 and agents) and action scored against the query, sorted best-first, with no
 section headers or grouping. Arrow keys wrap across all selectable rows,
-including nested tabs and agents. `Enter` on a repo row toggles its fold; on an
-action runs it; on a space/tab/agent destination jumps and closes. Clicking
-a row does the same (except a space row's chevron, which only folds).
+including nested tabs and agents (and never on header/divider rows).
+`Enter` on a repo row toggles its fold; on an action runs it; on a
+space/tab/agent destination jumps and closes. Clicking a row does the same
+(except a space row's chevron, which only folds).
 
 ## How it behaves
 
@@ -116,9 +131,11 @@ a row does the same (except a space row's chevron, which only folds).
   `tab.close {id, confirmed: true}` and keeps the picker open; focus is
   returned to the prompt after 150 ms. On any other row it shows a note
   instead. The list updates live as the tab disappears.
-- **Preview**: metadata for the selected row — repo name/count/checkouts,
-  action description, space/worktree/tab/agent fields, space tabs/agents
-  lists, machine, terminal address, folder, branch, panes. Below a divider
+- **Preview**: metadata for the selected row — repo name/count/checkouts and
+  machine on repo rows, action description, space/worktree/tab/agent fields
+  (with `Machine` showing the machine name or `This computer`), space
+  tabs/agents lists, terminal address, folder, branch, panes. Machine
+  headers are never selected, so they have no preview state. Below a divider
   it shows terminal text: `terminalRows(terminal, start, 96)` from the end
   of retained history (clamped to the API's 128-row limit), stripping CSI
   escapes and rendering up to `SNAP_LINES` (96) lines in the theme font.
@@ -206,14 +223,26 @@ a row does the same (except a space row's chevron, which only folds).
   unless toggled; `isSpaceExpanded` is `!foldedSpaces.has(s.id)`). Repo
   groups count all members (`g.spaces.length`); pins/recents are shortcuts
   and never hide rows from the Spaces tree. `setGroupExpanded` and
-  `setSpaceExpanded` set `pendingSelectKey` to the group's or space's own
-  row key and `reveal = true` so folding keeps focus on the parent row
-  rather than a vanished child. `←`/`→` are handled in `key()` only when
+  `setSpaceExpanded` set `pendingSelectKey` to `repo:<g.key>` or
+  `space:<id>` and `reveal = true` so folding keeps focus on the parent row
+  rather than a vanished child. Machine headers are `rowType: "header"` with
+  `machineHeader: true` and a unique `header:machine:…` key, so `model()`'s
+  `rowType !== "header"` filter excludes them from `selectable` and they
+  never receive selection, Enter, click or `←`/`→`. `machineRecords` holds
+  `hc machine ls --json` records keyed by `name` (non-temporary) for the
+  status dot/label; `this.machines` stays the array of connected names for
+  `New space on …` actions. `←`/`→` are handled in `key()` only when
   `this.query` is empty, so they never steal cursor movement in a filter.
-  Tree rows carry `hasKids`/`folded` plus `prefix`/`badge`/`sub` display metadata,
-  while search/pin rows use flat destination fields. Prefix children must
-  use the ancestor continuation (`│  ` vs `   `) so tab/agent nesting lines
-  up under the last or non-last parent space.
+  Tree rows carry `hasKids`/`folded` plus `prefix`/`badge`/`sub` display
+  metadata, while search/pin rows use flat destination fields. `addSpace(s,
+  depth, prefix, tabBase)` receives the explicit child continuation prefix
+  so nested header → repo → space → tab/agent connectors stay aligned
+  (`│  ` vs `   `); repo rows render `row.prefix` via `rowPrefix` before
+  their chevron. Keep `previewPane` helpers (`meta`, `statusLine`, `title`,
+  `dim`, `section`, `listLine`) declared at the top of `previewPane` outside
+  `else if (dest)` — a branch calling a block-scoped helper throws only when
+  that row type is selected (`This view cannot be rendered`), which
+  `herdr-app check` cannot catch.
 - `--path-format=absolute` needs git 2.31+. A bare repo's common dir does
   not end in `/.git`, so do not require that suffix; only strip it when
   present. Normalize Windows backslashes before comparisons and `~`

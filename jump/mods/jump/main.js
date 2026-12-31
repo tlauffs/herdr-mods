@@ -233,6 +233,7 @@ export default class Jump extends View {
     this.reveal = true;
     this.note = "";
     this.machines = [];
+    this.machineRecords = new Map();
     this.pins = [];
     this.recents = [];
     this.toggled = new Map();
@@ -339,7 +340,9 @@ export default class Jump extends View {
       const r = await hc(["machine", "ls", "--json"]);
       if (r.code === 0) {
         const parsed = JSON.parse(r.stdout);
-        this.machines = (parsed.machines ?? []).filter((m) => m.state === "connected" && !m.temporary).map((m) => m.name);
+        const list = (parsed.machines ?? []).filter((m) => !m.temporary);
+        this.machineRecords = new Map(list.map((m) => [m.name, m]));
+        this.machines = list.filter((m) => m.state === "connected").map((m) => m.name);
       }
     } catch { /* no machines */ }
     cx.notify();
@@ -429,6 +432,12 @@ export default class Jump extends View {
 
   isSpaceExpanded(s) {
     return !this.foldedSpaces.has(s.id);
+  }
+
+  machineStateInfo(machineKey) {
+    if (!machineKey) return { connected: true, state: "connected", label: "" };
+    const state = this.machineRecords.get(machineKey)?.state ?? "connected";
+    return { connected: state === "connected", state, label: state === "connected" ? "" : state.replace(/_/g, " ") };
   }
 
   destMap() {
@@ -671,7 +680,10 @@ export default class Jump extends View {
           });
         });
       };
-      const addSpace = (s, depth, prefix, base, last) => {
+      // Row keys are `space:<id>` (shared with flat search rows); `sub` omits the
+      // machine because machine sections carry machine identity in the tree.
+      const cleanSub = (d) => d.sub.split(" · ").filter((part) => part && part !== d.s.machine).join(" · ");
+      const addSpace = (s, depth, prefix, tabBase) => {
         const d = destMap.get(`space:${s.id}`);
         if (!d) return;
         const role = !d.grouped ? "space" : d.main ? "main" : "worktree";
@@ -680,26 +692,62 @@ export default class Jump extends View {
         spaceRows.push(destRow(d, {
           depth, prefix, pinSlot: null, badge: role, role, tree: true,
           hasKids, folded: hasKids && !expanded,
-          sub: depth === 0 ? d.sub : (s.machine ? s.machine : ""),
+          sub: d.grouped ? "" : cleanSub(d),
         }));
-        if (expanded) addTabs(s, depth + 1, depth === 0 ? "" : base + (last ? "   " : "│  "));
+        if (expanded) addTabs(s, depth + 1, tabBase);
       };
-      for (const g of data.groups) {
-        if (g.spaces.length > 1) {
-          const expanded = this.isExpanded(g);
-          spaceRows.push({
-            key: `repo:${g.key}`, rowType: "repo", g,
-            label: g.name, count: g.spaces.length, expanded,
-            active: g.spaces.some((s) => s.active),
-            depth: 0, prefix: "",
-          });
-          if (expanded) g.spaces.forEach((s, i) => {
-            const last = i === g.spaces.length - 1;
-            addSpace(s, 1, last ? "└─ " : "├─ ", "", last);
-          });
-        } else {
-          addSpace(g.spaces[0], 0, "", "", true);
+      const addRepoGroup = (g, depth, prefix, childBase) => {
+        const expanded = this.isExpanded(g);
+        spaceRows.push({
+          key: `repo:${g.key}`, rowType: "repo", g,
+          label: g.name, count: g.spaces.length, expanded,
+          active: g.spaces.some((s) => s.active),
+          depth, prefix, tree: true,
+        });
+        if (!expanded) return;
+        g.spaces.forEach((s, i) => {
+          const last = i === g.spaces.length - 1;
+          const sConn = last ? "└─ " : "├─ ";
+          addSpace(s, depth + 1, childBase + sConn, childBase + (last ? "   " : "│  "));
+        });
+      };
+
+      const hasRemote = data.groups.some((g) => g.spaces.some((s) => Boolean(s.machine)));
+      if (!hasRemote) {
+        for (const g of data.groups) {
+          if (g.spaces.length > 1) addRepoGroup(g, 0, "", "");
+          else addSpace(g.spaces[0], 0, "", "");
         }
+      } else {
+        const machineMap = new Map();
+        for (const g of data.groups) {
+          const mKey = g.spaces[0]?.machine ?? "";
+          if (!machineMap.has(mKey)) machineMap.set(mKey, { mKey, groups: [], count: 0, spaces: [] });
+          const bucket = machineMap.get(mKey);
+          bucket.groups.push(g);
+          bucket.count += g.spaces.length;
+          bucket.spaces.push(...g.spaces);
+        }
+        const mBuckets = [...machineMap.values()].sort((a, b) => {
+          if (!a.mKey) return -1;
+          if (!b.mKey) return 1;
+          return a.mKey.localeCompare(b.mKey);
+        });
+        mBuckets.forEach((b) => {
+          const info = this.machineStateInfo(b.mKey);
+          spaceRows.push({
+            key: `header:machine:${b.mKey || "local"}`, rowType: "header", machineHeader: true,
+            machineKey: b.mKey, label: b.mKey || "This computer", count: b.count,
+            connected: info.connected, stateLabel: info.label,
+          });
+          b.groups.forEach((g, gi) => {
+            const gLast = gi === b.groups.length - 1;
+            const gConn = gLast ? "└─ " : "├─ ";
+            const itemChildBase = gLast ? "   " : "│  ";
+            if (g.spaces.length > 1) addRepoGroup(g, 1, gConn, itemChildBase);
+            else addSpace(g.spaces[0], 1, gConn, itemChildBase);
+          });
+        });
       }
       if (spaceRows.length) {
         rows.push(header("Spaces", headerN++));
@@ -1072,8 +1120,26 @@ export default class Jump extends View {
       .when(!!trailStatus, (el) => el.child(this.statusGlyph(t, trailStatus)));
   }
 
+  rowPrefix(t, row) {
+    return row.prefix ? div().flex_none().whitespace_nowrap().font_family(settings().font_family ?? "JetBrains Mono")
+      .text_size(11).text_color(t.dim).child(row.prefix.replace(/ /g, "\u00a0")) : null;
+  }
+
+  machineHeaderEl(t, row) {
+    const local = !row.machineKey;
+    return h_flex().id(`jump-${row.key}`).w_full().flex_none().h(28).px(10).gap(7).items_center()
+      .border_b_1().border_color(t.border)
+      .child(svg(`mods/workspace-chrome/${local ? "monitor" : "server"}.svg`).size(13).flex_none().text_color(t.muted))
+      .child(div().flex_none().text_size(11).font_semibold().text_color(t.muted).child(row.label))
+      .when(!local, (el) => el.child(div().w(6).h(6).flex_none().rounded(3).bg(row.connected ? t.ansi2 : t.dim)))
+      .when(!!row.stateLabel, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(row.stateLabel)))
+      .child(div().flex_1().min_w(0))
+      .child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${row.count} space${row.count === 1 ? "" : "s"}`));
+  }
+
   repoRowEl(t, row, selected, cx) {
     return this.rowShell(t, row, selected, (r, cx2) => this.activateRow(r, cx2))
+      .when(Boolean(this.rowPrefix(t, row)), (el) => el.child(this.rowPrefix(t, row)))
       .child(h_flex().w(14).flex_none().justify_center().text_color(t.muted)
         .child(svg(`mods/workspace-chrome/chevron-${row.expanded ? "down" : "right"}.svg`).size(11).flex_none()))
       .child(h_flex().w(18).flex_none().justify_center()
@@ -1113,6 +1179,11 @@ export default class Jump extends View {
       .when(!!status, (el) => el.child(this.statusGlyph(t, status)))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(left))
       .when(!!right, (el) => el.child(div().flex_none().max_w("45%").truncate().text_size(10.5).text_color(t.dim).child(right)));
+    const meta = (label, value) => this.metaRow(t, label, value);
+    const statusLine = (...bits) => {
+      const out = bits.filter(Boolean);
+      return out.length ? dim(out.join(" · "), 11) : null;
+    };
 
     const children = [];
     if (!row) {
@@ -1131,17 +1202,13 @@ export default class Jump extends View {
         children.push(listLine(sd.label, detail, s.status));
       }
       if (g.spaces.length > 10) children.push(dim(`+${g.spaces.length - 10} more`, 11));
+      children.push(this.metaRow(t, "Machine", g.spaces[0]?.machine || "This computer"));
     } else if (row.rowType === "action") {
       const a = row.action;
       children.push(section("Action"));
       children.push(title(a.label));
       children.push(dim(a.type === "new-tab" ? "Open a new tab in the active space." : (a.machine ? `Create a new space on ${a.machine} with its first terminal.` : "Create a new space with its first terminal.")));
     } else if (dest) {
-      const meta = (label, value) => this.metaRow(t, label, value);
-      const statusLine = (...bits) => {
-        const out = bits.filter(Boolean);
-        return out.length ? dim(out.join(" · "), 11) : null;
-      };
       if (dest.kind === "space") {
         const s = dest.s;
         children.push(section(dest.grouped ? (dest.main ? "Main checkout space" : "Worktree space") : "Space"));
@@ -1154,7 +1221,7 @@ export default class Jump extends View {
           meta("Folder", dest.folder),
           meta("Branch", sameLabel(dest.branch) ? "" : dest.branch),
           meta("Space", dest.grouped && !sameLabel(s.name) ? s.name : ""),
-          meta("Machine", s.machine ?? ""),
+          meta("Machine", s.machine || "This computer"),
         ]) if (r) children.push(r);
         const tabs = s.tabs ?? [];
         if (tabs.length) {
@@ -1188,6 +1255,7 @@ export default class Jump extends View {
           meta("Space", dest.spaceCrumb),
           meta("Folder", dest.folder),
           meta("Branch", dest.s.branch ?? ""),
+          meta("Machine", dest.s.machine || "This computer"),
           meta("Panes", ps.map((p) => p.name || p.program?.name || p.mod || "shell").join(" · ")),
         ]) if (r) children.push(r);
       } else if (dest.kind === "agent") {
@@ -1199,6 +1267,7 @@ export default class Jump extends View {
         children.push(div().h(1).flex_none().bg(t.border).my(4));
         for (const r of [
           meta("Space", dest.spaceCrumb),
+          meta("Machine", dest.s.machine || "This computer"),
           meta("Program", a.program?.name ?? a.app ?? ""),
           meta("Tab", a.tab_name ?? ""),
           meta("Terminal", a.address),
@@ -1242,7 +1311,7 @@ export default class Jump extends View {
       const sel = m.selected && row.key === m.selected.key && row.rowType !== "header";
       kidIndex.set(row.key, kids.length);
       if (sel) selectedKid = kids.length;
-      if (row.rowType === "header") kids.push(this.headerRowEl(t, row));
+      if (row.rowType === "header") kids.push(row.machineHeader ? this.machineHeaderEl(t, row) : this.headerRowEl(t, row));
       else if (row.rowType === "repo") kids.push(this.repoRowEl(t, row, sel, cx));
       else if (row.rowType === "action") kids.push(this.actionRowEl(t, row, sel, cx));
       else kids.push(this.destRowEl(t, row, sel, cx));
