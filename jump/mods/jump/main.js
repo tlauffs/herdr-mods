@@ -294,6 +294,18 @@ export default class Jump extends View {
       const m = this.model();
       if (m.selected) this.activateRow(m.selected, cx);
     });
+    this.renaming = null;
+    this.renameBlurAt = 0;
+    this.renameToggleAt = 0;
+    this.renameInput = InputState.new({ placeholder: "New name…" });
+    this.renameInput.on("submit", (_e, cx) => this.commitRename(cx));
+    this.renameInput.on("blur", (_e, cx) => {
+      if (this.renaming) {
+        this.renaming = null;
+        this.renameBlurAt = Date.now();
+        cx.notify();
+      }
+    });
     this.input.focus();
     if (!checking()) {
       cx.timer.after(300, () => { if (!this.closed) this.input.focus(); });
@@ -869,6 +881,7 @@ export default class Jump extends View {
   setViewMode(mode, cx) {
     if (mode !== "spaces" && mode !== "agents") return;
     if (this.viewMode !== mode) {
+      this.renaming = null;
       this.viewMode = mode;
       this.pendingSelectKey = null;
       this.selKey = null;
@@ -993,21 +1006,53 @@ export default class Jump extends View {
   }
 
   renameSelected(cx) {
+    if (this.renaming) { this.cancelRename(cx); return; }
     const row = this.model().selected;
     const dest = row?.rowType === "dest" ? row.dest : null;
-    let cmd = null;
-    let args = null;
-    if (dest?.kind === "space") { cmd = "space.rename"; args = { id: dest.s.id }; }
-    else if (dest?.kind === "tab") { cmd = "tab.rename"; args = { id: dest.tab.id }; }
-    else if (dest?.kind === "agent") { cmd = "tab.rename"; args = { id: dest.agent.tab }; }
-    if (!cmd) {
+    if (!dest) {
       this.note = "Select a space, tab or agent to rename";
       cx.notify();
       return;
     }
-    this.leaving = true;
-    this.close();
-    run(cmd, args);
+    const kind = dest.kind === "space" ? "space" : "tab";
+    const id = dest.kind === "space" ? dest.s.id : dest.kind === "tab" ? dest.tab.id : dest.agent.tab;
+    const current = kind === "space" ? (dest.s.name ?? "") : (dest.tab.name ?? "");
+    this.renaming = { key: row.key, kind, id, start: current };
+    this.note = "";
+    this.renameInput.focus();
+    this.renameInput.set_value(current);
+    this.renameInput.set_selected_range({ start: current.length, end: current.length });
+    cx.notify();
+  }
+
+  refocusPrompt(cx) {
+    cx.timer.after(16, (cx2) => {
+      if (!this.closed && !this.renaming) { try { this.input.focus(); } catch { /* closed */ } }
+    });
+  }
+
+  cancelRename(cx) {
+    if (!this.renaming) return;
+    this.renaming = null;
+    this.note = "";
+    cx.notify();
+    this.refocusPrompt(cx);
+  }
+
+  commitRename(cx) {
+    if (!this.renaming || this.closed) return;
+    const { kind, id, key, start } = this.renaming;
+    const value = String(this.renameInput.value() ?? "").trim();
+    this.renaming = null;
+    if (value !== start) {
+      const cmd = kind === "space" ? "space.rename" : "tab.rename";
+      run(cmd, { id, name: value });
+      this.note = value ? `Renamed to ${value}` : "Reset to default name";
+    }
+    this.selKey = key;
+    this.pendingSelectKey = null;
+    cx.notify();
+    this.refocusPrompt(cx);
   }
 
   closeSelectedTab(cx) {
@@ -1036,8 +1081,21 @@ export default class Jump extends View {
     if (this.closed) return;
     const m = e.modifiers ?? {};
     const k = e.key;
+    if (m.control && !m.alt && !m.platform && (k === "r" || k === "R")) {
+      cx.stop_propagation();
+      if (Date.now() - this.renameToggleAt > 150) {
+        this.renameToggleAt = Date.now();
+        if (this.renaming) this.cancelRename(cx); else this.renameSelected(cx);
+      }
+      return;
+    }
+    if (this.renaming) {
+      if (k === "tab") { cx.stop_propagation(); this.commitRename(cx); }
+      else if (k === "escape") { cx.stop_propagation(); this.cancelRename(cx); }
+      else if (k === "down" || k === "up") cx.stop_propagation();
+      return;
+    }
     if (m.control && !m.alt && !m.platform) {
-      if (k === "r" || k === "R") { this.renameSelected(cx); cx.stop_propagation(); return; }
       if (k === "p" || k === "P") { this.togglePin(cx); cx.stop_propagation(); return; }
       if (k === "d" || k === "D") { this.closeSelectedTab(cx); cx.stop_propagation(); return; }
     }
@@ -1176,7 +1234,11 @@ export default class Jump extends View {
     const trailStatus = d.kind === "space" || d.kind === "tab" ? d.status : null;
     const sub = row.sub !== undefined ? row.sub : d.sub;
     const badge = row.badge;
-    return this.rowShell(t, row, selected, (r, cx2) => this.activateRow(r, cx2))
+    const editing = Boolean(this.renaming && this.renaming.key === row.key);
+    return this.rowShell(t, row, selected, (r, cx2) => {
+      if (this.renaming || Date.now() - this.renameBlurAt < 150) return;
+      this.activateRow(r, cx2);
+    })
       .when(row.tree, (el) => el.child(
         h_flex().w(12).flex_none().justify_center().text_color(t.muted)
           .when(row.hasKids, (inner) => inner.cursor_pointer().hover((s) => s.text_color(t.foreground))
@@ -1189,11 +1251,12 @@ export default class Jump extends View {
         const machine = d.s?.machine || null;
         const subText = machine ? String(sub ?? "").split(" · ").filter((part) => part !== machine).join(" · ") : sub;
         return el
-          .child(h_flex().flex_1().min_w(0).items_center().gap(10)
-            .child(div().flex_none().max_w("60%").truncate().text_size(13).text_color(t.foreground).when(d.active || selected, (x) => x.font_semibold()).child(d.label))
-            .when(!!subText, (x) => x.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(subText)))
-            .when(!subText, (x) => x.child(div().flex_1()))
-          )
+          .when(editing, (x) => x.child(this.renameInputEl(t)))
+          .when(!editing, (x) => x.child(h_flex().flex_1().min_w(0).items_center().gap(10)
+            .child(div().flex_none().max_w("60%").truncate().text_size(13).text_color(t.foreground).when(d.active || selected, (y) => y.font_semibold()).child(d.label))
+            .when(!!subText, (y) => y.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(subText)))
+            .when(!subText, (y) => y.child(div().flex_1()))
+          ))
           .when(Boolean(machine), (x) => x.child(this.machineChip(t, machine)))
           .when(Boolean(row.agentDash), (x) => x
             .when(this.isAgentPinned(d.agent), (y) => y.child(
@@ -1204,7 +1267,8 @@ export default class Jump extends View {
           );
       })
       .when(row.tree, (el) => el
-        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).when(d.active || selected, (x) => x.font_semibold()).child(d.label))
+        .when(editing, (x) => x.child(this.renameInputEl(t)))
+        .when(!editing, (x) => x.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).when(d.active || selected, (y) => y.font_semibold()).child(d.label)))
         .when(Boolean(badge), (x) => x.child(
           div().flex_none().text_size(11).font_semibold()
             .text_color(badge === "worktree" ? t.accent : t.dim)
@@ -1214,6 +1278,14 @@ export default class Jump extends View {
       )
       .when(d.active, (el) => el.child(div().w(5).h(5).flex_none().rounded(3).bg(t.accent)))
       .when(!!trailStatus, (el) => el.child(this.statusGlyph(t, trailStatus)));
+  }
+
+  renameInputEl(t) {
+    return h_flex().flex_1().min_w(0).h(24).px(8).items_center().rounded(5)
+      .bg(t.raised).border_1().border_color(t.accent)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => cx.stop_propagation())
+      .child(Input.new(this.renameInput).flex_1().h_full().text_size(12.5).text_color(t.foreground));
   }
 
   machineChip(t, machine) {
@@ -1437,7 +1509,13 @@ export default class Jump extends View {
 
     const inAgents = m.mode === "agents";
 
-    const footer = this.note
+    const footer = this.renaming
+      ? h_flex().flex_none().h(FOOT_H).px(12).gap(12).items_center().border_t_1().border_color(t.border).text_size(11)
+        .child(hint(t, "↵", "save"))
+        .child(hint(t, "^r", "cancel"))
+        .child(div().flex_none().text_size(11).text_color(t.muted).child(this.renaming.kind === "space" ? "Renaming space" : "Renaming tab"))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(10.5).text_color(t.dim).child("Tab saves · Empty resets · Esc closes picker"))
+      : this.note
       ? h_flex().flex_none().h(FOOT_H).px(12).gap(8).items_center().border_t_1().border_color(t.border).text_size(11).text_color(t.accent).child(this.note)
       : h_flex().flex_none().h(FOOT_H).px(12).gap(12).items_center().border_t_1().border_color(t.border).text_size(11)
         .child(hint(t, "↑↓", "move"))

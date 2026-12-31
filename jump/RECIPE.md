@@ -206,17 +206,41 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
 - **Jumping**: awaits the store write before closing (so the recent write is
   not cancelled with the overlay), then runs `space.select {id}`,
   `tab.select {id}` or `agent.focus {terminal}`.
-- **Rename**: `ctrl+r` (`renameSelected`) closes jump first
-  (`this.leaving = true; this.close()`) and then runs Herdr's native rename
-  command **without `name`**, so Herdr opens its own rename dialog (`prompt`
-  overlay — same close-then-run pattern as Herdr's `menu` mod `choose()`,
-  avoiding stacked popups): `space` rows run `space.rename {id}`, `tab` rows
-  run `tab.rename {id}`, and `agent` rows rename the tab containing the
-  agent (`tab.rename {id: dest.agent.tab}`; footer shows `^r rename tab` in
-  Agents mode). Empty name restores Herdr's default (folder-based space
-  name / tab number). On non-destination rows (repo groups) it keeps jump
-  open and shows a note. `Enter` in the native dialog saves, `Escape` cancels
-  without changes.
+- **Inline rename**: `ctrl+r` renames **inline in the open picker** — jump
+  never closes for a rename. `renameSelected` sets
+  `this.renaming = { key, kind: "space" | "tab", id, start }`: `space` rows
+  edit the space (`s.name` / `space.rename`), `tab` rows edit the tab
+  (`tab.name` / `tab.rename`), and `agent` rows edit the tab containing the
+  agent (`dest.agent.tab`; footer says `^r rename tab` in Agents mode).
+  Repo/header rows show a note instead. `destRowEl` swaps that row's label
+  for `renameInputEl` — a 24 px accent-bordered `Input.new(this.renameInput)`
+  box whose mouse-down and click stop propagation so cursor clicks don't
+  activate the row. Pre-fill keeps the **current name with the cursor at the
+  end, nothing selected** (`set_selected_range({ start: len, end: len })`
+  after `set_value` and `focus`), so typing appends rather than deleting the
+  existing name.
+  - **Save**: `Enter` (`renameInput.on("submit")`) or `Tab` (`key()` calls
+    `commitRename`) runs `space.rename` / `tab.rename` with `{ id, name }`
+    (trimmed). Unchanged text (`value === start`) runs nothing. Empty string
+    passes `name: ""`, which Herdr resets to its default (folder-based space
+    name / tab number). Picker stays open, `selKey` keeps the row selected
+    (id-based keys don't change on rename), footer shows a brief
+    `Renamed to …` / `Reset to default name` note (cleared by next move), and
+    focus returns to the prompt input via `refocusPrompt`
+    (`cx.timer.after(16, ...)`).
+  - **Cancel without closing**: `ctrl+r` again cancels (`cancelRename`,
+    clears `renaming` and refocuses prompt). Clicking outside the inline
+    input blurs it; the `blur` handler clears `renaming`, records
+    `renameBlurAt` and calls `cx.notify()` without moving focus, and row
+    `onActivate` ignores clicks for 150 ms after `renameBlurAt` so the click
+    that dismissed the editor never jumps.
+  - **Escape caveat**: Herdr closes `popup` overlays on `Escape` at host
+    level regardless of `cx.stop_propagation()` in bubble `on_key_down`
+    (same reason main search Escape closes immediately), so `Escape` while
+    inline renaming still closes the picker — use `^r` to cancel and stay in
+    the picker. While `this.renaming` is set the footer switches to
+    `↵ save · ^r cancel · Renaming space/tab` plus `Tab saves · Empty resets
+    · Esc closes picker`.
 - **Close tab**: `ctrl+d` on a tab or agent row runs
   `tab.close {id, confirmed: true}` and keeps the picker open; focus is
   returned to the prompt after 150 ms. On any other row it shows a note
@@ -251,7 +275,7 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
 
 ## Built from
 
-- `mods/jump/main.js` (~1470 lines, a `View` subclass), `mods/jump/mod.json`
+- `mods/jump/main.js` (~1550 lines, a `View` subclass), `mods/jump/mod.json`
   and `keys.json` (`global.ctrl-shift-k` → `mod.open:jump`).
 - Imports: `View`, `div`, `svg` from `gpui-kit`; `v_flex`, `h_flex`,
   `InputState`, `Input`, `ScrollHandle` from `gpui-base`; `spaces`, `panes`,
@@ -347,6 +371,12 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
   present. Normalize Windows backslashes before comparisons and `~`
   folding. A failed/unreachable remote git read just leaves that space
   standalone.
+- Never move focus synchronously inside `on_key_down` for the same chord
+  (`ctrl+r`): changing focus mid-key-dispatch lets the keystroke be typed
+  into the newly focused input or re-enters handlers. `refocusPrompt` defers
+  `this.input.focus()` with `cx.timer.after(16, ...)` after `renaming` is
+  cleared, and `key()` handles `ctrl+r` in one place with a 150 ms
+  `renameToggleAt` debounce before the `this.renaming` guard.
 - `terminalRows` returns null without an attached view and reads are not
   subscribed to output; fall back to `hc read` and poll with a timer
   (`cx.timer.every(300, …)`, guarded by `checking()` so check mode has no
