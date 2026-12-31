@@ -12,15 +12,28 @@ and a preview pane shows context plus a text snapshot of the terminal.
 A popup over the layout (`mod.json`: `kind: "popup"`, `at: "top"`,
 `offset: 28`, `width: 0.92`, `height: 0.86`, `frame: "none"`). The mod paints
 its own rounded 12 px panel, sized from `window.viewport_size()` (92% × 86%,
-clamped to 760×460 … 1600×1100; 1120×700 when no window is readable), with
-popover background, 1 px border and theme text.
+clamped to 760×460 … 1600×1100; 1120×700 when no window is readable). The
+panel is returned inside a centering wrapper
+(`h_flex().size_full().justify_center().items_start()`) so the `panelSize()`
+cap stays centered on ultrawide displays instead of stretching to 92% of
+a 3000+ px monitor or leaving an off-center box inside Herdr's frame.
 
-- **Prompt bar**, 48 px at the top: search icon from
-  `mods/workspace-chrome/search.svg`, a single-line text input
-  (`Jump to space, worktree, tab or agent…`), and on the right a
+**Surface styling**: one unified `t.background` surface (theme terminal/card
+background) across prompt bar, list, preview and footer — separated only by
+1 px `t.border` hairlines. Elevation comes from `shadow_2xl()` (drop shadow),
+not a bright border (`t.border` outer 1 px border, never `t.input`). Avoid
+mixing `t.popover` list with `t.background` preview and `t.chrome` footer
+(it looks jumbled) and avoid `t.raised`/`t.input` boxes (light gray reads
+heavy on a large popup).
+
+- **Prompt bar**, 52 px at the top (`px(14).gap(10)`): 16 px search icon from
+  `mods/workspace-chrome/search.svg` in `t.muted`, a clean inline single-line
+  text input (`Jump to space, worktree, tab or agent…`, `14 px`, directly on
+  `t.background` with no inner input box), and on the right a
   `results / total` count when searching (`total` is all destinations in
   Spaces mode; agents only in Agents mode) plus a segmented **Spaces / Agents
-  switch** (`viewSwitchEl`, `bg(t.raised)` track, active segment `bg(t.selected)`):
+  switch** (`viewSwitchEl`, thin `border_1().border_color(t.border)` outline
+  track with no fill, active segment `bg(t.selected)`):
   `Spaces N` (space count) and `Agents M` (agent count). Clicking a segment
   switches mode without moving focus out of the input (mouse-down and click
   stop propagation). A 6 px `t.blocked` dot appears on `Agents` whenever any
@@ -31,7 +44,10 @@ popover background, 1 px border and theme text.
   320–700 px). The preview runs the full body height down to the panel's
   bottom edge. Rows are 30 px, section headers 26 px, selected row
   background with an accent left border (2 px), no selection bar on
-  headers. Non-tree destination rows (search, Pinned, Recent) place the
+  headers. Unselected `rowShell` left accent border is `t.background` so it
+  blends invisibly into the unified surface (only the selected row shows the
+  `t.accent` 2 px bar). Preview pane explicitly sets `bg(t.background)` and a
+  left `t.border` hairline. Non-tree destination rows (search, Pinned, Recent) place the
   breadcrumb/path `sub` directly after the label (label `flex_none`
   max-w 60% at 13 px, then `sub` `flex_1` at 11.5 px in `t.muted`), and show
   a remote machine chip (`server.svg` + machine name in accent on
@@ -41,16 +57,17 @@ popover background, 1 px border and theme text.
   the row content: each guide is a `w(10)` column holding a 1 px `h_full()`
   bar colored `${t.foreground}24` (14% alpha of theme foreground, `#rrggbbaa`
   format), and `#jump-list` uses `gap(0)` so adjacent bars meet seamlessly.
-  Alpha of foreground blends *lighter* on dark `t.popover`, `t.hover` and
+  Alpha of foreground blends *lighter* on dark `t.background`, `t.hover` and
   `t.selected` alike — never use a solid raised/border token (`t.raised` is
-  lighter than `t.popover` but darker than `t.hover`/`t.selected`, so solid
+  lighter than `t.background` but darker than `t.hover`/`t.selected`, so solid
   bars turn into dark trenches on hovered/selected rows). Bars use exact row
   height (no overhang into neighbor rows, so adjacent row backgrounds never
   overdraw bar ends). No `├─`/`└─` text connectors are used. Tree
   rows keep label, optional text-only `main`/`worktree` role label (no pill
   background) and right-side `sub` only on agents (program name). Repo group
   rows and space rows (when they have tabs) fold their children.
-- **Footer**, 34 px under the left column only: `↑↓ move · ↵ jump` (`↵ focus`
+- **Footer**, 34 px under the left column only (`bg(t.background)` with a top
+  `t.border` hairline): `↑↓ move · ↵ jump` (`↵ focus`
   in Agents mode) `· ⇥ agents` (`⇥ spaces` in Agents mode) `· ^r rename` (`^r
   rename tab` in Agents mode) `· ^p pin · ^d close tab · esc close`, plus
   `←→ fold` in Spaces browse (`!inAgents && !m.query`) and `1–9 pinned` in
@@ -384,8 +401,12 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
   rows (<=128) fills the full-height bottom-anchored preview; never request
   more than 128.
 - The panel is drawn inside `frame: "none"`; use `window.viewport_size()`
-  (with try/catch for check mode) rather than Herdr chrome so the preview
-  and list fit. Keep the popup border/background in the mod itself.
+  (with try/catch for check mode, `panelSize()`) for the inner panel `w/h`
+  inside the centering `size_full()` wrapper rather than `size_full()` on
+  the panel itself — `size_full()` inside Herdr's `0.92` box fills the whole
+  92% container (huge on ultrawide) and native Herdr `frame` adds its own
+  ~10 px inner chrome ring. Keep one unified `t.background` surface inside,
+  `t.border` 1 px outer border and `shadow_2xl()` for elevation.
 - Parser/UI labels: unnamed worktrees show branch or folder basename;
   unnamed numeric tabs show `<n> · <program>` so multiple tabs are
   distinguishable; main checkout gets `main checkout` in fields/preview.

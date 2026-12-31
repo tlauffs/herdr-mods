@@ -13,7 +13,7 @@ import {
 const STORE_FILE = "jump.json";
 const ROW_H = 30;
 const HEAD_H = 26;
-const PROMPT_H = 48;
+const PROMPT_H = 52;
 const FOOT_H = 34;
 const MAX_PINS = 9;
 const MAX_RECENTS = 6;
@@ -1201,7 +1201,7 @@ export default class Jump extends View {
     }
     return h_flex().id(`jump-${row.key}`).w_full().flex_none().h(ROW_H).px(10).gap(8).items_center()
       .children(guides)
-      .rounded(6).border_l_2().border_color(selected ? t.accent : t.popover)
+      .rounded(6).border_l_2().border_color(selected ? t.accent : t.background)
       .cursor_pointer().text_size(12.5)
       .when(selected, (el) => el.bg(t.selected))
       .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
@@ -1331,7 +1331,7 @@ export default class Jump extends View {
       .child(label)
       .child(div().text_size(10).text_color(mode === id ? t.muted : t.dim).child(String(count)))
       .when(Boolean(alert), (el) => el.child(div().w(6).h(6).rounded_full().bg(t.blocked)));
-    return h_flex().flex_none().gap(2).p(2).rounded(7).bg(t.raised).items_center()
+    return h_flex().flex_none().gap(2).p(2).rounded(7).border_1().border_color(t.border).items_center()
       .child(seg("spaces", "Spaces", spaceCount, false))
       .child(seg("agents", "Agents", agentList.length, needsYou > 0).tooltip(needsYou ? `${needsYou} agent${needsYou === 1 ? "" : "s"} need${needsYou === 1 ? "s" : ""} you` : "Show agents (Tab)"));
   }
@@ -1464,7 +1464,7 @@ export default class Jump extends View {
       }
     }
 
-    return v_flex().w(width).flex_none().h_full().min_h(0).border_l_1().border_color(t.border)
+    return v_flex().w(width).flex_none().h_full().min_h(0).bg(t.background).border_l_1().border_color(t.border)
       .px(14).py(12).gap(4).overflow_hidden().children(children);
   }
 
@@ -1510,14 +1510,14 @@ export default class Jump extends View {
     const inAgents = m.mode === "agents";
 
     const footer = this.renaming
-      ? h_flex().flex_none().h(FOOT_H).px(12).gap(12).items_center().border_t_1().border_color(t.border).text_size(11)
+      ? h_flex().flex_none().h(FOOT_H).px(12).gap(12).items_center().bg(t.background).border_t_1().border_color(t.border).text_size(11)
         .child(hint(t, "↵", "save"))
         .child(hint(t, "^r", "cancel"))
         .child(div().flex_none().text_size(11).text_color(t.muted).child(this.renaming.kind === "space" ? "Renaming space" : "Renaming tab"))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(10.5).text_color(t.dim).child("Tab saves · Empty resets · Esc closes picker"))
       : this.note
-      ? h_flex().flex_none().h(FOOT_H).px(12).gap(8).items_center().border_t_1().border_color(t.border).text_size(11).text_color(t.accent).child(this.note)
-      : h_flex().flex_none().h(FOOT_H).px(12).gap(12).items_center().border_t_1().border_color(t.border).text_size(11)
+      ? h_flex().flex_none().h(FOOT_H).px(12).gap(8).items_center().bg(t.background).border_t_1().border_color(t.border).text_size(11).text_color(t.accent).child(this.note)
+      : h_flex().flex_none().h(FOOT_H).px(12).gap(12).items_center().bg(t.background).border_t_1().border_color(t.border).text_size(11)
         .child(hint(t, "↑↓", "move"))
         .child(hint(t, "↵", inAgents ? "focus" : "jump"))
         .child(hint(t, "⇥", inAgents ? "spaces" : "agents"))
@@ -1533,12 +1533,12 @@ export default class Jump extends View {
       .child(footer);
 
     const panel = v_flex().id("jump").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
-      .w(size.w).h(size.h).min_h(0).rounded(12).overflow_hidden()
-      .bg(t.popover).border_1().border_color(t.border).text_size(13)
+      .w(size.w).h(size.h).min_h(0).rounded(12).overflow_hidden().shadow_2xl()
+      .bg(t.background).border_1().border_color(t.border).text_size(13)
       .child(
-        h_flex().flex_none().h(PROMPT_H).px(12).gap(8).items_center().border_b_1().border_color(t.border)
-          .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none().text_color(t.dim))
-          .child(Input.new(this.input).flex_1().h_full().text_size(14).text_color(t.foreground))
+        h_flex().flex_none().h(PROMPT_H).px(14).gap(10).items_center().border_b_1().border_color(t.border)
+          .child(svg("mods/workspace-chrome/search.svg").size(16).flex_none().text_color(t.muted))
+          .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(14).text_color(t.foreground))
           .when(!!m.query, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`${m.resultCount ?? 0} / ${m.totalCount ?? 0}`)))
           .child(this.viewSwitchEl(t, m))
       )
