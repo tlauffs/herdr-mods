@@ -1040,9 +1040,11 @@ export default class Jump extends View {
   rowShell(t, row, selected, onActivate) {
     const guides = [];
     if (row.tree) {
+      const fg = /^#[0-9a-fA-F]{6}$/.test(t.foreground) ? t.foreground : "#ffffff";
+      const guideBg = `${fg}24`;
       for (let k = 0; k < (row.depth || 0); k++) {
-        guides.push(h_flex().w(10).h(ROW_H).flex_none().items_center().justify_center()
-          .child(div().w(1).h(ROW_H + 2).bg(t.raised)));
+        guides.push(h_flex().w(10).h_full().flex_none().items_start().justify_center()
+          .child(div().w(1).h_full().bg(guideBg)));
       }
     }
     return h_flex().id(`jump-${row.key}`).w_full().flex_none().h(ROW_H).px(10).gap(8).items_center()
@@ -1320,7 +1322,7 @@ export default class Jump extends View {
         v_flex().size_full().items_center().justify_center().text_size(12).text_color(t.dim).child("No matches")
       ))
       .when(m.rows.length > 0, (el) => el.child(
-        v_flex().id("jump-list").size_full().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).gap(2).children(kids)
+        v_flex().id("jump-list").size_full().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).gap(0).children(kids)
       ));
 
     const agentCount = agents().length;

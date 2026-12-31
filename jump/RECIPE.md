@@ -32,9 +32,15 @@ popover background, 1 px border and theme text.
   `t.raised` via `machineChip`) on the right whenever `d.s.machine` is set
   (machine omitted from `sub` then so it isn't printed twice). Tree rows
   (`tree: true`) render `depth` thin vertical indent-guide hairlines before
-  the row content: each guide is a `w(10)` column holding a centered 1 px
-  `t.raised` bar of height `ROW_H + 2` (bridging the 2 px list gap into a
-  continuous vertical line). No `├─`/`└─` text connectors are used. Tree
+  the row content: each guide is a `w(10)` column holding a 1 px `h_full()`
+  bar colored `${t.foreground}24` (14% alpha of theme foreground, `#rrggbbaa`
+  format), and `#jump-list` uses `gap(0)` so adjacent bars meet seamlessly.
+  Alpha of foreground blends *lighter* on dark `t.popover`, `t.hover` and
+  `t.selected` alike — never use a solid raised/border token (`t.raised` is
+  lighter than `t.popover` but darker than `t.hover`/`t.selected`, so solid
+  bars turn into dark trenches on hovered/selected rows). Bars use exact row
+  height (no overhang into neighbor rows, so adjacent row backgrounds never
+  overdraw bar ends). No `├─`/`└─` text connectors are used. Tree
   rows keep label, optional text-only `main`/`worktree` role label (no pill
   background) and right-side `sub` only on agents (program name). Repo group
   rows and space rows (when they have tabs) fold their children.
@@ -250,9 +256,11 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
   Tree rows carry `depth`, `tree: true`, `hasKids`, `folded`, `badge`
   (`"main"`/`"worktree"` or `null`) and `sub` (agent program only).
   `rowShell` uses fixed `px(10)` and prepends `depth` guide elements
-  (`h_flex().w(10).h(ROW_H)...child(div().w(1).h(ROW_H + 2).bg(t.raised))`)
-  via `.children(guides)` so child `.child(...)` calls append after the
-  guides; flat rows have `tree` unset and get zero guide slots. `addSpace(s,
+  (`h_flex().w(10).h_full().flex_none().items_start().justify_center().child(
+  div().w(1).h_full().bg(`${t.foreground}24`))`) via `.children(guides)` so
+  child `.child(...)` calls append after the guides; flat rows have `tree`
+  unset and get zero guide slots. `#jump-list` has `gap(0)` (not `gap(2)`)
+  because 2 px list gaps slice continuous guide hairlines between rows. `addSpace(s,
   depth)` and `addRepoGroup(g, depth)` pass depth down without building
   connector strings. Keep `previewPane` helpers (`meta`, `statusLine`, `title`,
   `dim`, `section`, `listLine`) declared at the top of `previewPane` outside
