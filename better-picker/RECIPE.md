@@ -1,15 +1,6 @@
 # Better Picker
 
-A fast Telescope-style switcher and agent dashboard for Herdr. A wide,
-top-anchored dark popup opens with a clean prompt on top, a hierarchical
-Spaces tree or priority-sorted Agents dashboard on the left, and metadata
-plus a live text snapshot of the selected terminal on the right. `Tab`
-switches between `Spaces` and `Agents`; `Enter` jumps straight to the chosen
-space, tab or agent, and `Ctrl+R` renames inline without closing the picker.
-Pins work per mode: in Spaces view `Ctrl+P` pins any space, tab or agent to
-a persistent `1`–`9` slot (`1`–`9` on an empty prompt jumps straight there);
-in Agents view `Ctrl+P` toggles Herdr's native agent pin (shared with Herdr's
-agents sidebar).
+A Telescope-style switcher and agent dashboard for Herdr in one dark popup: a Spaces and worktree tree and an Agents priority view on Tab, with a live terminal preview, inline rename and 1–9 pins.
 
 ![Better Picker](preview.png)
 
