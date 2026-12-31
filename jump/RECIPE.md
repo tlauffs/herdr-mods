@@ -31,10 +31,11 @@ popover background, 1 px border and theme text.
   a remote machine chip (`server.svg` + machine name in accent on
   `t.raised` via `machineChip`) on the right whenever `d.s.machine` is set
   (machine omitted from `sub` then so it isn't printed twice). Tree rows
-  keep label, role badge and dim right-side `sub` (max-w 36%). Browse
-  renders Spaces as a tree with monospace connectors,
-  repo/space/terminal icons and role badges. Repo group rows and space rows
-  (when they have tabs) fold their children.
+  indent by depth (`rowShell` uses `pl(10 + depth * 16)` and `pr(10)` — no
+  ASCII tree connector lines) and keep label, optional text-only `main`/
+  `worktree` role label (no pill background) and right-side `sub` only on
+  agents (program name). Repo group rows and space rows (when they have
+  tabs) fold their children.
 - **Footer**, 34 px under the left column only: `↑↓ move · ↵ jump · ←→ fold ·
   ^p pin · ^d close tab · esc close` (`←→ fold` only when the prompt is
   empty), plus `1–9 pinned` when pins exist and the prompt is empty. Feedback notes replace the hints briefly: `Pinned · 1`,
@@ -53,24 +54,25 @@ Browse (empty prompt) has these sections in order:
    non-selectable `rowType: "header"` row (`machineHeader: true`, 28 px with
    a bottom border) showing the label in semibold, a green `t.ansi2` dot for
    connected remote machines (dim dot plus `needs login` / `unreachable`
-   text when `hc machine ls` reports a non-`connected` state), and `N spaces`
-   on the right. Machine headers cannot be selected, clicked or folded —
-   Up/Down skip them and `←`/`→` do not act on them. Repo groups (`repo ·
-   N spaces`, folder icon, chevron) and lone spaces sit under their machine
-   header. When every space is local, there are no machine headers and repo
-   groups / lone spaces sit directly under `Spaces` as before. Repo groups start
-   unfolded by default and toggle on Enter or click. Grouped spaces show the
-   main checkout with a `main` badge and an avatar, other checkouts with a
-   `worktree` badge and branch icon. Lone/top-level spaces carry a `space`
-   badge. Every space's tabs are nested under it (terminal icon, tab label,
-   active dot/status), including tabs that hold agents; agents nest under
-   their tab with status glyph, label and program when it differs from the
-   label. Monospace tree connectors (├─ / └─ / │) and indentation show the
-   hierarchy. Machine identity is not repeated in space row `sub` (machine
-   sections carry it); lone spaces still show non-machine `sub` context such
-   as branch. Every space row that has tabs shows a chevron between the
-   connector and the icon (all tree rows reserve the 12 px slot so icons
-   align). Clicking a space chevron folds/unfolds just that space's
+   text when `hc machine ls` reports a non-`connected` state). Machine
+   headers cannot be selected, clicked or folded — Up/Down skip them and
+   `←`/`→` do not act on them. Repo groups (`repo · N spaces`, folder icon,
+   chevron) and lone spaces sit under their machine header. When every space
+   is local, there are no machine headers and repo groups / lone spaces sit
+   directly under `Spaces` as before. Repo groups start unfolded by default
+   and toggle on Enter or click. Spaces are represented by a plain 8 px
+   colored dot (`spaceDotEl`, in the space's color inside an 18 px centering
+   slot so it aligns with other icons), except non-main worktree checkouts
+   which use `branch.svg` in the space color. Main checkout spaces add quiet
+   `main` text and non-main worktrees add quiet `worktree` text on the right
+   (plain 11 px text, not a background pill); lone/top-level spaces show just
+   the dot and label (no `space` badge, no trailing branch `sub`). Every
+   space's tabs are nested under it (terminal icon, tab label, status),
+   including tabs that hold agents; agents nest under their tab with status
+   glyph, label and program `sub` when it differs from the label. Hierarchy
+   is shown purely by indentation (`depth * 16` px). Every space row that has
+   tabs shows a chevron in a reserved 12 px slot before its icon (all tree
+   destination rows reserve the slot so icons align). Clicking a space chevron folds/unfolds just that space's
    tabs/agents without jumping; clicking elsewhere on a space row still
    jumps. Repo rows toggle on click or Enter. `←` collapses and `→` expands
    the selected repo or space row (browse mode, empty prompt only; on
@@ -166,7 +168,7 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
 
 ## Built from
 
-- `mods/jump/main.js` (~1250 lines, a `View` subclass), `mods/jump/mod.json`
+- `mods/jump/main.js` (~1350 lines, a `View` subclass), `mods/jump/mod.json`
   and `keys.json` (`global.ctrl-shift-k` → `mod.open:jump`).
 - Imports: `View`, `div`, `svg` from `gpui-kit`; `v_flex`, `h_flex`,
   `InputState`, `Input`, `ScrollHandle` from `gpui-base`; `spaces`, `panes`,
@@ -193,9 +195,9 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
   read or written.
 - Shared state/assets: `shared("space.colors")`/`setShared` keep the same
   per-space colors as the sidebar and picker; `theme()` for colors;
-  `settings().font_family` for the snapshot and tree connectors; shipped
-  `mods/workspace-chrome` SVGs (`search.svg`, `branch.svg`, `terminal.svg`,
-  `folder.svg`, `chevron-down.svg`, `chevron-right.svg`).
+  `settings().font_family` for the snapshot; shipped `mods/workspace-chrome`
+  SVGs (`search.svg`, `branch.svg`, `terminal.svg`, `folder.svg`,
+  `monitor.svg`, `server.svg`, `chevron-down.svg`, `chevron-right.svg`).
 - App commands: `space.select`, `tab.select`, `agent.focus`, `tab.close`,
   `tab.new`, `space.new`, plus overlay open/close. Programs: `git rev-parse`,
   `hc machine ls --json`, `hc read`.
@@ -242,12 +244,12 @@ space/tab/agent destination jumps and closes. Clicking a row does the same
   status dot/label; `this.machines` stays the array of connected names for
   `New space on …` actions. `←`/`→` are handled in `key()` only when
   `this.query` is empty, so they never steal cursor movement in a filter.
-  Tree rows carry `hasKids`/`folded` plus `prefix`/`badge`/`sub` display
-  metadata, while search/pin rows use flat destination fields. `addSpace(s,
-  depth, prefix, tabBase)` receives the explicit child continuation prefix
-  so nested header → repo → space → tab/agent connectors stay aligned
-  (`│  ` vs `   `); repo rows render `row.prefix` via `rowPrefix` before
-  their chevron. Keep `previewPane` helpers (`meta`, `statusLine`, `title`,
+  Tree rows carry `depth`, `tree: true`, `hasKids`, `folded`, `badge`
+  (`"main"`/`"worktree"` or `null`) and `sub` (agent program only), and
+  `rowShell` derives left padding from `row.depth` (`10 + depth * 16` px)
+  for every row type (flat rows have `depth: 0` so they stay at `pl(10)`).
+  `addSpace(s, depth)` and `addRepoGroup(g, depth)` pass depth down without
+  building connector strings. Keep `previewPane` helpers (`meta`, `statusLine`, `title`,
   `dim`, `section`, `listLine`) declared at the top of `previewPane` outside
   `else if (dest)` — a branch calling a block-scoped helper throws only when
   that row type is selected (`This view cannot be rendered`), which

@@ -29,7 +29,6 @@ const WORDS = { working: "working", blocked: "needs you", done: "finished", idle
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 const PROJECT_COLORS = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
 
-const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
 
 function cleanTitle(s) {
   return (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[[!. ]+\] /, "").trim();
@@ -65,10 +64,6 @@ function spaceColor(t, s) {
   if (s.name === "~") return t.dim;
   const c = spaceColors()[s.id] ?? PROJECT_COLORS[0];
   return c.startsWith("#") ? c : (MARK[c] ?? t[c] ?? t.accent);
-}
-
-function spaceAvatar(name) {
-  return EMOJI.exec(name)?.[0] ?? ([...String(name ?? "")][0]?.toUpperCase() ?? "?");
 }
 
 function fuzzyScore(text, token) {
@@ -660,94 +655,74 @@ export default class Jump extends View {
       }
 
       const spaceRows = [];
-      const addTabs = (s, tabDepth, base) => {
+      const addTabs = (s, tabDepth) => {
         const tabs = tabsBySpace.get(s.id) ?? [];
-        tabs.forEach((d, i) => {
-          const last = i === tabs.length - 1;
-          const prefix = base + (last ? "└─ " : "├─ ");
-          spaceRows.push(destRow(d, { depth: tabDepth, prefix, pinSlot: null, sub: "", tree: true }));
-          const tabBase = base + (last ? "   " : "│  ");
+        for (const d of tabs) {
+          spaceRows.push(destRow(d, { depth: tabDepth, pinSlot: null, sub: "", tree: true }));
           const ags = agentsByTab.get(d.tab.id) ?? [];
-          ags.forEach((a, j) => {
-            const aLast = j === ags.length - 1;
+          for (const a of ags) {
             const prog = a.agent.program?.name ?? a.agent.app ?? "";
             const sub = prog && !a.label.toLowerCase().includes(prog.toLowerCase()) ? prog : "";
-            spaceRows.push(destRow(a, {
-              depth: tabDepth + 1,
-              prefix: tabBase + (aLast ? "└─ " : "├─ "),
-              pinSlot: null, sub, tree: true,
-            }));
-          });
-        });
+            spaceRows.push(destRow(a, { depth: tabDepth + 1, pinSlot: null, sub, tree: true }));
+          }
+        }
       };
-      // Row keys are `space:<id>` (shared with flat search rows); `sub` omits the
-      // machine because machine sections carry machine identity in the tree.
-      const cleanSub = (d) => d.sub.split(" · ").filter((part) => part && part !== d.s.machine).join(" · ");
-      const addSpace = (s, depth, prefix, tabBase) => {
+      // Row keys are `space:<id>` (shared with flat search rows). Browse space
+      // rows stay icon + label + role only; branch/folder/machine live in the
+      // preview and in flat search breadcrumbs instead of trailing tree text.
+      const addSpace = (s, depth) => {
         const d = destMap.get(`space:${s.id}`);
         if (!d) return;
         const role = !d.grouped ? "space" : d.main ? "main" : "worktree";
         const hasKids = (tabsBySpace.get(s.id) ?? []).length > 0;
         const expanded = this.isSpaceExpanded(s);
         spaceRows.push(destRow(d, {
-          depth, prefix, pinSlot: null, badge: role, role, tree: true,
-          hasKids, folded: hasKids && !expanded,
-          sub: d.grouped ? "" : cleanSub(d),
+          depth, pinSlot: null, badge: d.grouped ? role : null, role, tree: true,
+          hasKids, folded: hasKids && !expanded, sub: "",
         }));
-        if (expanded) addTabs(s, depth + 1, tabBase);
+        if (expanded) addTabs(s, depth + 1);
       };
-      const addRepoGroup = (g, depth, prefix, childBase) => {
+      const addRepoGroup = (g, depth) => {
         const expanded = this.isExpanded(g);
         spaceRows.push({
           key: `repo:${g.key}`, rowType: "repo", g,
           label: g.name, count: g.spaces.length, expanded,
           active: g.spaces.some((s) => s.active),
-          depth, prefix, tree: true,
+          depth, tree: true,
         });
-        if (!expanded) return;
-        g.spaces.forEach((s, i) => {
-          const last = i === g.spaces.length - 1;
-          const sConn = last ? "└─ " : "├─ ";
-          addSpace(s, depth + 1, childBase + sConn, childBase + (last ? "   " : "│  "));
-        });
+        if (expanded) for (const s of g.spaces) addSpace(s, depth + 1);
       };
 
       const hasRemote = data.groups.some((g) => g.spaces.some((s) => Boolean(s.machine)));
       if (!hasRemote) {
         for (const g of data.groups) {
-          if (g.spaces.length > 1) addRepoGroup(g, 0, "", "");
-          else addSpace(g.spaces[0], 0, "", "");
+          if (g.spaces.length > 1) addRepoGroup(g, 0);
+          else addSpace(g.spaces[0], 0);
         }
       } else {
         const machineMap = new Map();
         for (const g of data.groups) {
           const mKey = g.spaces[0]?.machine ?? "";
-          if (!machineMap.has(mKey)) machineMap.set(mKey, { mKey, groups: [], count: 0, spaces: [] });
-          const bucket = machineMap.get(mKey);
-          bucket.groups.push(g);
-          bucket.count += g.spaces.length;
-          bucket.spaces.push(...g.spaces);
+          if (!machineMap.has(mKey)) machineMap.set(mKey, { mKey, groups: [] });
+          machineMap.get(mKey).groups.push(g);
         }
         const mBuckets = [...machineMap.values()].sort((a, b) => {
           if (!a.mKey) return -1;
           if (!b.mKey) return 1;
           return a.mKey.localeCompare(b.mKey);
         });
-        mBuckets.forEach((b) => {
+        for (const b of mBuckets) {
           const info = this.machineStateInfo(b.mKey);
           spaceRows.push({
             key: `header:machine:${b.mKey || "local"}`, rowType: "header", machineHeader: true,
-            machineKey: b.mKey, label: b.mKey || "This computer", count: b.count,
+            machineKey: b.mKey, label: b.mKey || "This computer",
             connected: info.connected, stateLabel: info.label,
           });
-          b.groups.forEach((g, gi) => {
-            const gLast = gi === b.groups.length - 1;
-            const gConn = gLast ? "└─ " : "├─ ";
-            const itemChildBase = gLast ? "   " : "│  ";
-            if (g.spaces.length > 1) addRepoGroup(g, 1, gConn, itemChildBase);
-            else addSpace(g.spaces[0], 1, gConn, itemChildBase);
-          });
-        });
+          for (const g of b.groups) {
+            if (g.spaces.length > 1) addRepoGroup(g, 1);
+            else addSpace(g.spaces[0], 1);
+          }
+        }
       }
       if (spaceRows.length) {
         rows.push(header("Spaces", headerN++));
@@ -1056,14 +1031,13 @@ export default class Jump extends View {
     return h_flex().w(14).flex_none().justify_center().text_color(t[status ?? ""] ?? t.dim).child(glyph);
   }
 
-  spaceAvatarEl(t, s) {
-    const color = spaceColor(t, s);
-    return h_flex().size(18).flex_none().rounded(5).bg(color).items_center().justify_center()
-      .text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(s.name));
+  spaceDotEl(t, s) {
+    return h_flex().w(18).h(18).flex_none().items_center().justify_center()
+      .child(div().size(8).rounded(4).bg(spaceColor(t, s)));
   }
 
   rowShell(t, row, selected, onActivate) {
-    return h_flex().id(`jump-${row.key}`).w_full().flex_none().h(ROW_H).px(10).gap(8).items_center()
+    return h_flex().id(`jump-${row.key}`).w_full().flex_none().h(ROW_H).pr(10).pl(10 + (row.depth || 0) * 16).gap(8).items_center()
       .rounded(6).border_l_2().border_color(selected ? t.accent : t.popover)
       .cursor_pointer().text_size(12.5)
       .when(selected, (el) => el.bg(t.selected))
@@ -1082,7 +1056,7 @@ export default class Jump extends View {
         lead = h_flex().w(18).flex_none().justify_center()
           .child(svg("mods/workspace-chrome/branch.svg").size(14).flex_none().text_color(spaceColor(t, d.s)));
       } else {
-        lead = this.spaceAvatarEl(t, d.s);
+        lead = this.spaceDotEl(t, d.s);
       }
     } else if (d.kind === "agent") {
       lead = this.statusGlyph(t, d.status);
@@ -1096,10 +1070,6 @@ export default class Jump extends View {
     const sub = row.sub !== undefined ? row.sub : d.sub;
     const badge = row.badge;
     return this.rowShell(t, row, selected, (r, cx2) => this.activateRow(r, cx2))
-      .when(Boolean(row.prefix), (el) => el.child(
-        div().flex_none().whitespace_nowrap().font_family(settings().font_family ?? "JetBrains Mono")
-          .text_size(11).text_color(t.dim).child(row.prefix.replace(/ /g, "\u00a0"))
-      ))
       .when(row.tree, (el) => el.child(
         h_flex().w(12).flex_none().justify_center().text_color(t.muted)
           .when(row.hasKids, (inner) => inner.cursor_pointer().hover((s) => s.text_color(t.foreground))
@@ -1122,9 +1092,8 @@ export default class Jump extends View {
       .when(row.tree, (el) => el
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).when(d.active || selected, (x) => x.font_semibold()).child(d.label))
         .when(Boolean(badge), (x) => x.child(
-          h_flex().flex_none().px(5).py(1).rounded(4).bg(t.raised).items_center().justify_center()
-            .text_size(9.5).font_semibold()
-            .text_color(badge === "worktree" ? t.accent : badge === "main" ? t.muted : t.dim)
+          div().flex_none().text_size(11).font_semibold()
+            .text_color(badge === "worktree" ? t.accent : t.dim)
             .child(badge)
         ))
         .when(!!sub, (x) => x.child(div().flex_none().max_w("36%").truncate().text_size(11).text_color(t.dim).child(sub)))
@@ -1139,11 +1108,6 @@ export default class Jump extends View {
       .child(div().flex_none().max_w(150).truncate().text_size(10).font_semibold().text_color(t.accent).child(machine));
   }
 
-  rowPrefix(t, row) {
-    return row.prefix ? div().flex_none().whitespace_nowrap().font_family(settings().font_family ?? "JetBrains Mono")
-      .text_size(11).text_color(t.dim).child(row.prefix.replace(/ /g, "\u00a0")) : null;
-  }
-
   machineHeaderEl(t, row) {
     const local = !row.machineKey;
     return h_flex().id(`jump-${row.key}`).w_full().flex_none().h(28).px(10).gap(7).items_center()
@@ -1152,13 +1116,11 @@ export default class Jump extends View {
       .child(div().flex_none().text_size(11).font_semibold().text_color(t.muted).child(row.label))
       .when(!local, (el) => el.child(div().w(6).h(6).flex_none().rounded(3).bg(row.connected ? t.ansi2 : t.dim)))
       .when(!!row.stateLabel, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(row.stateLabel)))
-      .child(div().flex_1().min_w(0))
-      .child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${row.count} space${row.count === 1 ? "" : "s"}`));
+      .child(div().flex_1().min_w(0));
   }
 
   repoRowEl(t, row, selected, cx) {
     return this.rowShell(t, row, selected, (r, cx2) => this.activateRow(r, cx2))
-      .when(Boolean(this.rowPrefix(t, row)), (el) => el.child(this.rowPrefix(t, row)))
       .child(h_flex().w(14).flex_none().justify_center().text_color(t.muted)
         .child(svg(`mods/workspace-chrome/chevron-${row.expanded ? "down" : "right"}.svg`).size(11).flex_none()))
       .child(h_flex().w(18).flex_none().justify_center()
