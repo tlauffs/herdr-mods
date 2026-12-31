@@ -6,6 +6,10 @@ Spaces tree or priority-sorted Agents dashboard on the left, and metadata
 plus a live text snapshot of the selected terminal on the right. `Tab`
 switches between `Spaces` and `Agents`; `Enter` jumps straight to the chosen
 space, tab or agent, and `Ctrl+R` renames inline without closing the picker.
+Pins work per mode: in Spaces view `Ctrl+P` pins any space, tab or agent to
+a persistent `1`–`9` slot (`1`–`9` on an empty prompt jumps straight there);
+in Agents view `Ctrl+P` toggles Herdr's native agent pin (shared with Herdr's
+agents sidebar).
 
 ![Jump](preview.png)
 
@@ -73,6 +77,19 @@ space, tab or agent, and `Ctrl+R` renames inline without closing the picker.
     if remote, a small accent `pin.svg` icon if the agent is Herdr-pinned, and
     time-in-state right-aligned in a 36 px `dim` slot (`<1m`, `Nm`, `Nh` or
     `Nd`).
+  - **Pins on screen**:
+    - In Spaces browse with an empty prompt, pinned destinations appear in a
+      `Pinned` section at the very top. Each pinned shortcut row leads with a
+      18 px rounded square badge showing its slot digit (`1`–`9`, `accent`
+      text on `raised` background with a 1 px border) instead of its icon.
+      Tree rows and search rows for a pinned destination never repeat that
+      badge (search rows get a `+260` score boost instead). When at least one
+      pin exists and the prompt is empty in Spaces mode, the footer also
+      shows `1–9 pinned` alongside the always-present `^p pin` hint.
+    - In Agents view (and Agents search), pinned agents show a small accent
+      `pin.svg` icon on the right just before their time-in-state and sort
+      first inside their priority section. Pressing `Ctrl+P` flashes an
+      `Agent pinned` or `Agent unpinned` note in the footer.
   - **Inline rename row**: the selected row's label is replaced by a 24 px
     tall rounded input box filled with `raised` color and an `accent` 1 px
     border, pre-filled with the current name (cursor at the end, nothing
@@ -108,10 +125,10 @@ mode, and updates the preview.
 Sections in order (all optional sections hidden when empty):
 
 1. **Pinned** — resolved slot pins sorted by slot 1–9, each with its digit
-   badge. Shortcut keys are `pin:<slot>:<dest key>`.
+   badge. Clicking one or pressing `1`–`9` on an empty prompt jumps straight
+   to that destination.
 2. **Recent** — up to six resolved recent destinations, newest first,
-   excluding anything already pinned or already listed in Recent. Shortcut
-   keys are `recent:<dest key>`.
+   excluding anything already pinned or already listed in Recent.
 3. **Spaces** — the full tree of spaces, tabs and agents; shortcuts never
    remove destinations from this tree.
    - **Machine labels** appear only when at least one space is remote
