@@ -16,7 +16,7 @@ key of its own.
 
 ![Better Picker — Spaces switcher and agent triage](better-picker/preview.png)
 
-![Better Picker — Agents dashboard](assets/better-picker-agents.png)
+![Better Picker — Agents dashboard](better-picker/preview-agents.png)
 
 To install one, read its `RECIPE.md` and every file first, copy
 `mods/<name>/` into `~/.config/herdr-app/mods/`, merge the `keys.json`

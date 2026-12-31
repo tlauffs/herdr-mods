@@ -2,7 +2,7 @@
 
 An improved `Ctrl+Shift+K` popup to jump between spaces, worktrees, tabs and agents in [Herdr](https://herdr.dev) — plus an agent triage dashboard with a live text preview.
 
-![Better Picker — Spaces switcher](https://raw.githubusercontent.com/tlauffs/herdr-mods/main/better-picker/preview.png)
+![Better Picker — Spaces switcher](preview.png)
 
 ## Why
 
@@ -15,7 +15,7 @@ Better Picker has two views under one key:
 
 The preview pane on the right shows metadata plus a live-updating terminal text snapshot so you can read what an agent is doing or which permission prompt it is waiting on *before* jumping over.
 
-![Better Picker — Agents dashboard](https://raw.githubusercontent.com/tlauffs/herdr-mods/main/assets/better-picker-agents.png)
+![Better Picker — Agents dashboard](preview-agents.png)
 
 ## Binds inside the picker
 
