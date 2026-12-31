@@ -10,7 +10,7 @@ key of its own.
 | Mod | What it does |
 | --- | --- |
 | [`wt`](wt/) | Worktree hub — keyboard access to a repo's git worktrees: list, open, new, remove, prune. |
-| [`jump`](jump/) | Telescope-style switcher — fuzzy search spaces, worktrees, tabs, agents, programs, branches, folders and machines, with pins on 1–9, recents and a text preview. |
+| [`jump`](jump/) | Telescope-style switcher and agent dashboard — Spaces tree and priority-sorted Agents view (`Tab`), fuzzy search, slot pins and native agent pins, inline rename and a live text preview. |
 
 To install one, read its `RECIPE.md` and every file first, copy
 `mods/<name>/` into `~/.config/herdr-app/mods/`, merge the `keys.json`

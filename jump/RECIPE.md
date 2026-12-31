@@ -1,421 +1,499 @@
 # Jump
 
-A fast Telescope-style switcher for everything in Herdr: spaces, git
-worktrees, tabs, agents and the programs, branches, folders and machines
-they live on. The prompt is at the top, results are one flat filtered list,
-and a preview pane shows context plus a text snapshot of the terminal.
+A fast Telescope-style switcher and agent dashboard for Herdr. A wide,
+top-anchored dark popup opens with a clean prompt on top, a hierarchical
+Spaces tree or priority-sorted Agents dashboard on the left, and metadata
+plus a live text snapshot of the selected terminal on the right. `Tab`
+switches between `Spaces` and `Agents`; `Enter` jumps straight to the chosen
+space, tab or agent, and `Ctrl+R` renames inline without closing the picker.
 
 ![Jump](preview.png)
 
 ## What you see
 
-A popup over the layout (`mod.json`: `kind: "popup"`, `at: "top"`,
-`offset: 28`, `width: 0.92`, `height: 0.86`, `frame: "none"`). The mod paints
-its own rounded 12 px panel, sized from `window.viewport_size()` (92% × 86%,
-clamped to 760×460 … 1600×1100; 1120×700 when no window is readable). The
-panel is returned inside a centering wrapper
-(`h_flex().size_full().justify_center().items_start()`) so the `panelSize()`
-cap stays centered on ultrawide displays instead of stretching to 92% of
-a 3000+ px monitor or leaving an off-center box inside Herdr's frame.
-
-**Surface styling**: one unified `t.background` surface (theme terminal/card
-background) across prompt bar, list, preview and footer — separated only by
-1 px `t.border` hairlines. Elevation comes from `shadow_2xl()` (drop shadow),
-not a bright border (`t.border` outer 1 px border, never `t.input`). Avoid
-mixing `t.popover` list with `t.background` preview and `t.chrome` footer
-(it looks jumbled) and avoid `t.raised`/`t.input` boxes (light gray reads
-heavy on a large popup).
-
-- **Prompt bar**, 52 px at the top (`px(14).gap(10)`): 16 px search icon from
-  `mods/workspace-chrome/search.svg` in `t.muted`, a clean inline single-line
-  text input (`Jump to space, worktree, tab or agent…`, `14 px`, directly on
-  `t.background` with no inner input box), and on the right a
-  `results / total` count when searching (`total` is all destinations in
-  Spaces mode; agents only in Agents mode) plus a segmented **Spaces / Agents
-  switch** (`viewSwitchEl`, thin `border_1().border_color(t.border)` outline
-  track with no fill, active segment `bg(t.selected)`):
-  `Spaces N` (space count) and `Agents M` (agent count). Clicking a segment
-  switches mode without moving focus out of the input (mouse-down and click
-  stop propagation). A 6 px `t.blocked` dot appears on `Agents` whenever any
-  agent has `status === "blocked"` (`needs you`), with a tooltip naming how
-  many need you.
-- **Body**: the left column holds the scrollable result list and its footer;
-  the preview pane fills the right column (42% of the panel width,
-  320–700 px). The preview runs the full body height down to the panel's
-  bottom edge. Rows are 30 px; section headers (`headerRowEl`) are uniformly
-  `HEAD_H + 10` (36 px) tall and bottom-aligned with `pb(7)` so every section
-  label (`Pinned`, `Recent`, `Spaces`, agent sections) has ~18 px of
-  breathing room above it (including `Pinned` under the prompt hairline) and
-  ~7 px below it, without adding divider lines. Machine dividers get `mt(8)`
-  above their bottom hairline only when the previous row is not another
-  header (`m.rows[i - 1].rowType !== "header"`) so the first machine header
-  under `Spaces` keeps the same tight 7 px bottom spacing as `Pinned`. Selected row background with
-  an accent left border (2 px), no selection bar on headers. Unselected `rowShell` left accent border is `t.background` so it
-  blends invisibly into the unified surface (only the selected row shows the
-  `t.accent` 2 px bar). Preview pane explicitly sets `bg(t.background)` and a
-  left `t.border` hairline. Non-tree destination rows (search, Pinned, Recent) place the
-  breadcrumb/path `sub` directly after the label (label `flex_none`
-  max-w 60% at 13 px, then `sub` `flex_1` at 11.5 px in `t.muted`), and show
-  a remote machine chip (`server.svg` + machine name in accent on
-  `t.raised` via `machineChip`) on the right whenever `d.s.machine` is set
-  (machine omitted from `sub` then so it isn't printed twice). Tree rows
-  (`tree: true`) render `depth` thin vertical indent-guide hairlines before
-  the row content: each guide is a `w(10)` column holding a 1 px `h_full()`
-  bar colored `${t.foreground}24` (14% alpha of theme foreground, `#rrggbbaa`
-  format), and `#jump-list` uses `gap(0)` so adjacent bars meet seamlessly.
-  Alpha of foreground blends *lighter* on dark `t.background`, `t.hover` and
-  `t.selected` alike — never use a solid raised/border token (`t.raised` is
-  lighter than `t.background` but darker than `t.hover`/`t.selected`, so solid
-  bars turn into dark trenches on hovered/selected rows). Bars use exact row
-  height (no overhang into neighbor rows, so adjacent row backgrounds never
-  overdraw bar ends). No `├─`/`└─` text connectors are used. Tree
-  rows keep label, optional text-only `main`/`worktree` role label (no pill
-  background) and right-side `sub` only on agents (program name). Repo group
-  rows and space rows (when they have tabs) fold their children.
-- **Footer**, 34 px under the left column only (`bg(t.background)` with a top
-  `t.border` hairline): `↑↓ move · ↵ jump` (`↵ focus`
-  in Agents mode) `· ⇥ agents` (`⇥ spaces` in Agents mode) `· ^r rename` (`^r
-  rename tab` in Agents mode) `· ^p pin · ^d close tab · esc close`, plus
-  `←→ fold` in Spaces browse (`!inAgents && !m.query`) and `1–9 pinned` in
-  Spaces browse when pins exist. Feedback notes replace the hints briefly: `Pinned · 1`,
-  `Unpinned`, `Closed tab`, pin errors, store write errors.
-
-The picker has two modes (`this.viewMode`, `"spaces"` or `"agents"`). It always
-opens in **Spaces** mode (`init` sets `this.viewMode = "spaces"`). `Tab` (with
-no ctrl/alt/platform modifier; shift allowed) inside the picker calls
-`setViewMode` to toggle modes, and clicking a prompt-bar segment switches to
-that mode. Switching keeps the input focused and keeps the current query
-(filtering the new mode's items), clears `selKey`/`pendingSelectKey`, selects
-the top row in Agents mode (`preferTop = true`) and the active destination in
-Spaces mode, and refreshes the preview snapshot.
-
-**Spaces mode**, empty prompt, has these sections in order:
-
-1. **Pinned** — resolved pins sorted by slot, each with a digit badge 1–9.
-2. **Recent** — up to six resolved recent destinations, newest first,
-   excluding anything already pinned; duplicate/unresolved keys are skipped.
-3. **Spaces** — the full tree of spaces, tabs and agents; pins/recents are
-   shortcuts and do not remove rows from this tree. **When at least one space
-   is on a remote machine** (`s.machine` set), machine label/divider headers
-   come first: `This computer` (monitor icon) for local spaces, then remote
-   machines sorted by name (`server.svg`, name as typed in Herdr). Each is a
-   non-selectable `rowType: "header"` row (`machineHeader: true`, 28 px with
-   a bottom border) showing the label in semibold, a green `t.ansi2` dot for
-   connected remote machines (dim dot plus `needs login` / `unreachable`
-   text when `hc machine ls` reports a non-`connected` state), plus
-   `N spaces` dim on the right. Machine headers cannot be selected, clicked
-   or folded — Up/Down skip them and `←`/`→` do not act on them. Repo groups
-   (`repo · N spaces`, folder icon, chevron) and lone spaces sit under their
-   machine header. When every space is local, there are no machine headers
-   and repo groups / lone spaces sit directly under `Spaces` as before. Repo
-   groups start unfolded by default and toggle on Enter or click. Spaces are
-   represented by a 9 px colored circle (`spaceDotEl` uses `size(9)` +
-   `rounded_full()` in the space's color inside an 18 px centering slot so it
-   aligns with other icons), except non-main worktree checkouts which use
-   `branch.svg` in the space color. Main checkout spaces add quiet `main`
-   text and non-main worktrees add quiet `worktree` text on the right (plain
-   11 px text, not a background pill); lone/top-level spaces show just the dot
-   and label (no `space` badge, no trailing branch `sub`). Every space's tabs
-   are nested under it (terminal icon, tab label, status), including tabs
-   that hold agents; agents nest under their tab with status glyph, label and
-   program `sub` when it differs from the label. Hierarchy is shown by the
-   vertical guide hairlines plus the tree `depth`. Every space row that has
-   tabs shows a chevron in a reserved 12 px slot after the guides (all tree
-   destination rows reserve the slot so icons align). Clicking a space chevron folds/unfolds just that space's
-   tabs/agents without jumping; clicking elsewhere on a space row still
-   jumps. Repo rows toggle on click or Enter. `←` collapses and `→` expands
-   the selected repo or space row (browse mode, empty prompt only; on
-   shortcut rows `←`/`→` do nothing). Fold state is view-instance state
-   (`toggled` map for repos, `foldedSpaces` set for spaces) and resets on
-   close.
-There are **no action/create rows anywhere** (neither browse nor search):
-jump is a pure switcher/dashboard. Creating tabs/spaces uses Herdr directly
-(`ctrl-shift-n` → `space.new`, `ctrl-shift-t` → `tab.new`, `ctrl-shift-p` →
-`app.palette`).
-
-**Agents mode** (`this.viewMode === "agents"`) is an agent dashboard:
-
-- With an empty prompt, agents (`data.dests` where `d.kind === "agent"`) are
-  grouped into non-selectable `rowType: "header"` section headers (arrow keys
-  skip them) in Herdr's priority order (`AGENT_RANK = { blocked: 4, done: 3,
-  working: 2, idle: 1 }`, same ranking as the shipped `agents` sidebar):
-  `Needs you · N` (`blocked`), `Done · N` (`done`), `Working · N`
-  (`working`), `Idle · N` (`idle`). Empty sections are omitted. Within a
-  section, Herdr-pinned agents (`isAgentPinned(a.agent)`) come first, then
-  most recently changed (`a.agent.seq` descending), then label. Pinned
-  agents stay **inside** their status sections (no separate `Pinned`
-  section) so urgency grouping stays intact and no row keys are duplicated.
-- Dashboard rows are normal agent `dest` rows with `agentDash: true` and
-  `pinSlot: null`, so `jump()` (`agent.focus`), `^d` close-tab and the live
-  terminal preview work unchanged. Unlike Spaces tree rows they render like
-  flat rows (`!row.tree` branch): status glyph lead (never a pin box —
-  `destRowEl` checks `row.agentDash` first and `pinSlot` is explicitly `null`
-  because `resolvedPins` mutates `dest.pinSlot` onto shared `dest` objects),
-  label, adjacent `sub` (`space › tab · program` in `t.muted`), remote
-  `machineChip`, and on the right a `pin.svg` accent icon (11 px in a 14 px
-  slot) when `isAgentPinned` plus time-in-state in a 36 px right-aligned
-  `t.dim` slot (`agentDuration(since)`: `<1m`, `Nm`, `Nh`, `Nd` from
-  `a.since`). `pollSnapshot` recomputes a 20 s bucket on its existing timer
-  and calls `cx.notify()` when it rolls over in Agents mode so durations
-  tick without a new timer.
-- With a query, Agents mode scores **agent destinations only** (no spaces or
-  tabs, no section headers) and sorts by score descending, then
-  `AGENT_RANK` descending, then label. Rows also use `agentDash` styling.
-- Selecting an agent shows the preview metadata (`working · 4m in state ·
-  active`) plus its live 96-line terminal snapshot, so you can triage what
-  an agent is doing or blocked on before pressing Enter to focus it.
-
-In Spaces mode, typing switches to a flat search list: every destination (all
-spaces, tabs and agents) scored against the query, sorted best-first, with no
-section headers or machine grouping (machine headers stay browse-only so
-they never push a weaker local match above a stronger remote one; typing
-machine name still narrows to it via the `machine` search field). Arrow keys
-wrap across all selectable rows, including nested tabs and agents (and never
-on header/divider rows). `Enter` on a repo row toggles its fold; on a
-space/tab/agent destination jumps and closes. Clicking a row does the same
-(except a space row's chevron, which only folds).
+- **Window**: a popup at the top of the layout, 28 px below its top edge,
+  sized 92% × 86% of the viewport. The mod draws its own 12 px rounded panel
+  (`frame: "none"`) whose width and height are the viewport's 92% × 86%
+  clamped to 760×460 … 1600×1100 (fallback 1120×700 when viewport size cannot
+  be read), horizontally centered. One unified theme `background` surface
+  (the terminal/card background color) covers prompt bar, list, preview and
+  footer; regions are separated only by 1 px theme `border` hairlines.
+  Elevation comes from a large drop shadow (`shadow_2xl`), with a subtle 1 px
+  `border` outer outline — never a bright `input` border or mixed
+  `popover`/`chrome` panels.
+- **Prompt bar** (52 px, 14 px horizontal padding): a 16 px search icon from
+  `mods/workspace-chrome/search.svg` in `muted` color, a clean inline text
+  input (`Jump to space, worktree, tab or agent…`, 14 px, no inner box), and
+  on the right:
+  - when the prompt is non-empty, a dim `results / total` count (`total` is
+    all destinations in Spaces mode, agents only in Agents mode);
+  - a segmented **Spaces / Agents** switch: two small pills `Spaces N` and
+    `Agents M` (N = space count, M = agent count) inside a thin `border`
+    outline track, active segment filled with `selected` and semibold. A 6 px
+    red `blocked` dot appears on `Agents` when any agent has status `blocked`
+    (tooltip: how many need you).
+- **Result list and footer** on the left, **preview pane** on the right
+  (42% of panel width, clamped to 320–700 px, full body height down to the
+  panel's bottom edge, separated by a 1 px `border` left hairline).
+  - **Rows**: 30 px tall, no gap between rows. The selected row has `selected`
+    background and a 2 px `accent` left bar (unselected rows' left border
+    matches the panel surface); hovered rows get `hover` background.
+    Section labels are uppercase, 10.5 px semibold in `dim`, uniformly 36 px
+    tall, bottom-aligned with 7 px bottom padding so every label (including
+    the top `Pinned` label) has ~18 px of breathing room above it and ~7 px
+    below it. Machine labels are 28 px tall with a bottom `border` hairline
+    and an 8 px top margin only when the previous row is not another header.
+  - **Tree rows**: indentation is drawn as `depth` thin vertical guide
+    hairlines (10 px per level, each a 1 px full-row-height line in 14%-alpha
+    theme foreground `#rrggbbaa`), never text connectors like `├─`. No ASCII
+    pipe ladders.
+    - Spaces have a small 9 px round dot in their space color inside an 18 px
+      icon slot — except non-main worktree checkouts, which show a `branch`
+      icon in their space color. Main checkouts show plain `main` text on
+      the right and non-main worktrees plain `worktree` text (11 px semibold
+      `accent` for `worktree`, `dim` for `main`, no pill background).
+      Lone/top-level spaces show only the dot and label.
+    - Repo groups show a small chevron, a `folder` icon, bold repo name and
+      dim `repo · N spaces` on the right, with a small accent dot when active.
+    - Space rows that have tabs show a small chevron (`chevron-down` expanded,
+      `chevron-right` folded) in a reserved 12 px slot before their dot/icon
+      (all tree rows reserve that slot so icons align vertically).
+    - Tabs show a `terminal` icon, label and status glyph on the right; agents
+      under tabs show their status glyph on the left, title and program name.
+  - **Flat rows** (search results, `Pinned`, `Recent`): lead icon (`1`–`9`
+    slot badge on pinned shortcut rows only, space dot/branch, `terminal`
+    icon, or agent status glyph), then label (13 px, max 60% width) immediately
+    followed by adjacent brighter breadcrumb/path text (11.5 px `muted`),
+    then on the right a remote machine chip (`server.svg` + machine name in
+    `accent` text on a `raised` pill, shown whenever the destination's space
+    is remote — the machine name is omitted from the path text then so it
+    isn't printed twice).
+  - **Agents dashboard rows** (Agents mode): status glyph lead (never a slot
+    badge), label, adjacent `space › tab · program` path, remote machine chip
+    if remote, a small accent `pin.svg` icon if the agent is Herdr-pinned, and
+    time-in-state right-aligned in a 36 px `dim` slot (`<1m`, `Nm`, `Nh` or
+    `Nd`).
+  - **Inline rename row**: the selected row's label is replaced by a 24 px
+    tall rounded input box filled with `raised` color and an `accent` 1 px
+    border, pre-filled with the current name (cursor at the end, nothing
+    selected). Right-side badges/chips stay in place.
+- **Preview pane**: metadata in a 14 px semibold title with 10.5 px `dim`
+  section labels and 11.5 px label/value rows (`dim` 58 px label column +
+  `muted` value), separated from the terminal snapshot by a hairline. Below
+  it, up to 96 lines of terminal text render bottom-anchored so the newest
+  line sits at the bottom padding, in 10.5 px monospace (`muted` color).
+- **Footer** (34 px, under the left column only, top `border` hairline):
+  - Normal hints: `↑↓ move`, `↵ jump` (`↵ focus` in Agents mode), `⇥ agents`
+    (`⇥ spaces` in Agents mode), `←→ fold` (Spaces mode with empty prompt
+    only), `^r rename` (`^r rename tab` in Agents mode), `^p pin`, `1–9 pinned`
+    (Spaces browse only, when pins exist), `^d close tab`, `esc close`.
+  - While inline renaming: `↵ save`, `^r cancel`, `Renaming space` or
+    `Renaming tab` in `muted`, and right-aligned dim note
+    `Tab saves · Empty resets · Esc closes picker`.
+  - Brief feedback notes replace hints in `accent` color until the next move
+    or mode switch: `Pinned · 1`, `Unpinned`, `Agent pinned`, `Agent unpinned`,
+    `Renamed to …`, `Reset to default name`, `Closed tab`, or error notes.
 
 ## How it behaves
 
-- **Search fields**: for spaces/worktrees — label, space name, breadcrumb
-  (`repo › branch`), branch, repo group name, space folder, live pane cwd,
-  `~`-folded folder, machine, `space`/`worktree space`, `main checkout`.
-  For tabs — label (`1 · fish` for unnamed numeric tabs, the tab name for
-  named tabs), tab name, running program/mod, breadcrumb, space name,
-  branch, folders, machine. For agents — cleaned title, raw title, program,
-  app, tab name, location breadcrumb, space fields, machine, status and its
-  word (`working`, `needs you`, `finished`, `idle`). Multi-word queries match
-  tokens independently across fields.
-- **Scoring**: exact match 1000, prefix match `820 - length`, substring
-  (`560 + boundary bonus - position penalty - length`) or a fuzzy
-  subsequence score with adjacency bonuses and gap/leading penalties (drops
-  below 10). Field weights: label 2.2, space/tab name 1.9, program 1.6–1.7,
-  branch/crumb 1.4–1.5, group/space 1.3–1.4, folders 0.9–1.0, machine 0.8,
-  status/markers 0.7–0.8. Search boosts pinned +260, recent +40, active +20.
-  Ties sort by label.
-- **Selection**: tracked by unique row key (`selKey`) rather than a
-  bare index, so async store/repo/machine loads and changing rows preserve
-  the selection. Shortcut rows use `pin:<slot>:<dest key>` and
-  `recent:<dest key>`, distinct from the destination key in the Spaces tree
-  and flat search; tree rows suppress the pin badge. On open it prefers the
-  exact focused agent/tab, then the active space row. Typing selects the top
-  result (`preferTop`); clearing returns to the active destination. Changing
-  query clears `selKey`.
-- **Pins**: `ctrl+p` is mode-dependent. In **Spaces mode** it toggles the
-  selected destination's **jump slot pin** in `jump.json`: new pins take the
-  lowest free slot 1–9; existing pins keep their slot; unpin frees it. A
-  single digit `1`–`9` typed while the prompt is empty (Spaces mode only —
-  the `change` handler checks `this.viewMode !== "agents"`) immediately jumps
-  to that slot if the pin resolves; otherwise it filters as normal text. In
-  **Agents mode**, `ctrl+p` toggles **Herdr's native agent pin** via
-  `run("terminal.pin", { terminal: a.address, pinned: want })` (same pin as
-  the `agents` sidebar, synced across Herdr clients, never written to
-  `jump.json`) and shows an `Agent pinned` / `Agent unpinned` note. Digits
-  `1`–`9` always type into the agent filter in Agents mode (no slot-jump).
-  `isAgentPinned(a)` consults `pendingAgentPins` (map of `address → want`)
-  first so rapid `^p` presses and sorting use the intended state immediately
-  while core echoes `a.pinned`; once `Boolean(a.pinned) === want` the pending
-  entry is deleted. Pins and recents persist in
-  `~/.config/herdr-app/jump.json` (`appHome()/jump.json`), schema:
-  `{"pins":[{"slot":1,"key":"space:<id>","kind":"space","label":"..."}],"recents":["space:<id>", ...]}`.
-  Dest keys are `space:<space id>`, `tab:<tab id>`, `agent:<agent address>`.
-  Loading keeps the first valid pin per slot and per key, validates integer
-  slots 1–9 and string keys, and normalizes recents to unique strings capped
-  at the 12-entry history.
-- **Recents**: jumping records the destination key at the front, de-dupes
-  and keeps the latest 12; browse shows the first six that resolve and are
-  not pinned. Recents/pins for closed
-  destinations simply stay hidden; stale entries remain in the file.
-- **Jumping**: awaits the store write before closing (so the recent write is
-  not cancelled with the overlay), then runs `space.select {id}`,
-  `tab.select {id}` or `agent.focus {terminal}`.
-- **Inline rename**: `ctrl+r` renames **inline in the open picker** — jump
-  never closes for a rename. `renameSelected` sets
-  `this.renaming = { key, kind: "space" | "tab", id, start }`: `space` rows
-  edit the space (`s.name` / `space.rename`), `tab` rows edit the tab
-  (`tab.name` / `tab.rename`), and `agent` rows edit the tab containing the
-  agent (`dest.agent.tab`; footer says `^r rename tab` in Agents mode).
-  Repo/header rows show a note instead. `destRowEl` swaps that row's label
-  for `renameInputEl` — a 24 px accent-bordered `Input.new(this.renameInput)`
-  box whose mouse-down and click stop propagation so cursor clicks don't
-  activate the row. Pre-fill keeps the **current name with the cursor at the
-  end, nothing selected** (`set_selected_range({ start: len, end: len })`
-  after `set_value` and `focus`), so typing appends rather than deleting the
-  existing name.
-  - **Save**: `Enter` (`renameInput.on("submit")`) or `Tab` (`key()` calls
-    `commitRename`) runs `space.rename` / `tab.rename` with `{ id, name }`
-    (trimmed). Unchanged text (`value === start`) runs nothing. Empty string
-    passes `name: ""`, which Herdr resets to its default (folder-based space
-    name / tab number). Picker stays open, `selKey` keeps the row selected
-    (id-based keys don't change on rename), footer shows a brief
-    `Renamed to …` / `Reset to default name` note (cleared by next move), and
-    focus returns to the prompt input via `refocusPrompt`
-    (`cx.timer.after(16, ...)`).
-  - **Cancel without closing**: `ctrl+r` again cancels (`cancelRename`,
-    clears `renaming` and refocuses prompt). Clicking outside the inline
-    input blurs it; the `blur` handler clears `renaming`, records
-    `renameBlurAt` and calls `cx.notify()` without moving focus, and row
-    `onActivate` ignores clicks for 150 ms after `renameBlurAt` so the click
-    that dismissed the editor never jumps.
-  - **Escape caveat**: Herdr closes `popup` overlays on `Escape` at host
-    level regardless of `cx.stop_propagation()` in bubble `on_key_down`
-    (same reason main search Escape closes immediately), so `Escape` while
-    inline renaming still closes the picker — use `^r` to cancel and stay in
-    the picker. While `this.renaming` is set the footer switches to
-    `↵ save · ^r cancel · Renaming space/tab` plus `Tab saves · Empty resets
-    · Esc closes picker`.
-- **Close tab**: `ctrl+d` on a tab or agent row runs
-  `tab.close {id, confirmed: true}` and keeps the picker open; focus is
-  returned to the prompt after 150 ms. On any other row it shows a note
-  instead. The list updates live as the tab disappears.
-- **Preview**: metadata for the selected row — repo name/count/checkouts and
-  machine on repo rows, space/worktree/tab/agent fields
-  (with `Machine` showing the machine name or `This computer`), space
-  tabs/agents lists, terminal address, folder, branch, panes. Machine
-  headers are never selected, so they have no preview state. Below a divider
-  it shows terminal text: `terminalRows(terminal, start, 96)` from the end
-  of retained history (clamped to the API's 128-row limit), stripping CSI
-  escapes and rendering up to `SNAP_LINES` (96) lines in the theme font.
-  The snapshot container is `flex_1` with `justify_end()` so the newest
-  lines sit at the bottom and fill the preview down to the bottom padding;
-  if no attached view returns rows, `hc read <terminal> --lines 96` runs
-  asynchronously.
-  Snapshots refresh on selection changes and live every 300 ms while the
-  picker is open (a `cx.timer.every` poll; attached-view reads are
-  synchronous and only trigger a re-render when lines change, otherwise the
-  `hc read` fallback is throttled to once per 700 ms with one read in
-  flight). For spaces it picks the active tab's focused/first terminal; for
-  tabs the focused or first terminal; for agents the agent address. There is
-  no live terminal embed.
-- **`Tab` switches `Spaces ↔ Agents`** in `key()` before other handling
-  (`k === "tab" && !m.control && !m.alt && !m.platform`); calls
-  `cx.stop_propagation()` so focus never leaves the prompt input. `←`/`→`
-  folding is guarded by `this.viewMode !== "agents"`.
-- **Escape** closes immediately (also the app's default overlay behavior);
-  the footer always says `esc close`. That matches Telescope rather than
-  trying a clear-then-close two-stage escape. Arrow keys are the navigation
-  keys; `j`/`k` type into the filter like any other letter.
+The picker has two modes, **Spaces** and **Agents**, and always opens in
+Spaces mode. `Tab` (with no Ctrl/Alt/Super modifier; Shift allowed) toggles
+between them, as does clicking either switch segment. Switching keeps focus
+in the prompt and keeps any typed query (filtering the new mode's items),
+selects the top row in Agents mode and the active destination in Spaces
+mode, and updates the preview.
+
+### Spaces mode, empty prompt
+
+Sections in order (all optional sections hidden when empty):
+
+1. **Pinned** — resolved slot pins sorted by slot 1–9, each with its digit
+   badge. Shortcut keys are `pin:<slot>:<dest key>`.
+2. **Recent** — up to six resolved recent destinations, newest first,
+   excluding anything already pinned or already listed in Recent. Shortcut
+   keys are `recent:<dest key>`.
+3. **Spaces** — the full tree of spaces, tabs and agents; shortcuts never
+   remove destinations from this tree.
+   - **Machine labels** appear only when at least one space is remote
+     (`s.machine` non-null): `This computer` with a `monitor` icon first,
+     then remote machines sorted by name (`localeCompare`), each with a
+     `server` icon, a green `ansi2` dot when connected (or a dim dot plus
+     state text such as `needs login` / `unreachable` when `hc machine ls`
+     reports a non-`connected` state), and `N spaces` dim on the right.
+     Machine labels are non-selectable headers: arrow keys skip them and
+     clicks, `Enter` and `←`/`→` do nothing on them. When all spaces are
+     local, there are no machine labels and repo groups / lone spaces sit
+     directly under `Spaces`.
+   - **Repo groups** appear whenever 2+ spaces share the same Git common dir
+     and machine. They start unfolded and toggle on click, `Enter` or `←`/`→`
+     (`←` collapses, `→` expands the selected repo or space row; does nothing
+     on Pinned/Recent shortcut rows). Main checkout sorts first inside a repo
+     group, labeled by space name when explicitly named, otherwise branch or checkout folder basename,
+     others by branch/checkout folder. Lone/top-level spaces show `s.name`.
+     Fold state is per open picker session only.
+   - **Nesting**: tabs under every space (including tabs containing agents);
+     agents under their tab with cleaned title and program name when not
+     already in the title.
+   - **Space folding**: clicking a space's chevron folds/unfolds just that
+     space's tabs/agents without jumping. Clicking anywhere else on a space
+     row jumps.
+   - There are **no action/create rows** anywhere in browse or search.
+
+### Agents mode
+
+- **Empty prompt** — an agent dashboard grouped by non-selectable headers
+  using Herdr's priority order (`blocked` 4, `done` 3, `working` 2, `idle` 1,
+  matching Herdr's `agents` sidebar): `Needs you · N` (`blocked`),
+  `Done · N` (`done`), `Working · N` (`working`), `Idle · N` (`idle`). Empty
+  sections are hidden. Within a section, Herdr-pinned agents come first,
+  then most recently changed (`seq` descending), then label. Pinned agents
+  stay inside their status sections (no separate Pinned section).
+- **Agent statuses** in rows and preview:
+  - `working`: animated braille spinner glyph (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` advancing at
+    90 ms per frame) in `working` color; word `working`.
+  - `blocked`: `●` in `blocked` color; word `needs you` (shown in section
+    header `Needs you`, preview status line and search keywords).
+  - `done`: `●` in `done` color; word `finished` in search/preview words,
+    section header `Done`.
+  - `idle`: `○` in `idle` color; word `idle`.
+  - Missing status: `·` in `dim`.
+- **Query non-empty in Agents mode** — flat list of matching **agents only**
+  (no spaces, tabs, headers or actions), sorted by score descending, then
+  status priority rank descending, then label.
+
+### Search (Spaces mode, query non-empty)
+
+- Flat list of all destinations (every space, tab and agent) scored against
+  the query, sorted best score first, then label. No headers or machine
+  labels, so a weaker local match never ranks above a stronger remote one.
+- **Fields and weights** (each field's weighted best score is taken per token):
+  - Space: label 2.2, space name 1.9, breadcrumb `repo › branch` / name 1.9,
+    branch 1.5, repo group name (when grouped) 1.4, `s.folder`, live folder
+    path and `~`-folded path 1.0 each, machine 0.8, `worktree space` or `space`
+    0.7, `main checkout` (when main) 0.7.
+  - Tab: label 2.2, `tab.name` 1.9, programs (`who`) 1.6, space crumb 1.5,
+    space name 1.3, branch 1.1, space folder / live folder path / `~` path
+    0.9 each, machine 0.8, `tab` 0.7. Unnamed numeric tabs have label
+    `<n> · <program>` (or `Tab <n>` with no program); named tabs use `tab.name`.
+  - Agent: label (cleaned title, else program, else `Agent`) 2.2, raw title
+    `a.title` 1.9, program name 1.7, `app` 1.4, named tab title 1.4, location
+    crumb 1.4, `tab_name` 1.3, space name 1.3, branch 1.1, folders 0.9,
+    machine 0.8, raw status 0.8, status word 0.8, `agent` 0.7.
+- **Scoring per token** (tokens split on whitespace, each must match
+  somewhere; per token take the best weighted field score and sum):
+  - exact match: 1000;
+  - prefix match: `820 - min(80, textLen - tokenLen)`;
+  - substring at offset `at`: `560 + (160 if preceding char is whitespace, `/`, `-`, `_`, `.` or `:` else 0) - min(120, at * 4) - min(60, textLen - tokenLen)`;
+  - fuzzy subsequence: start at 120, first match penalty `-min(80, firstIdx * 8)`;
+    non-adjacent char costs `-18 - gap * 8`, adjacent chars add `14 + streak * 5`
+    (`streak` increments on consecutive matches); length penalty
+    `-min(50, textLen - tokenLen) * 0.4`; scores `< 10` reject (`null`).
+  - Spaces search adds `+260` for slot-pinned destinations, `+40` for recents
+    and `+20` for active destinations. Agents-mode search applies only raw
+    `scoreFields` (no boosts), tie-breaking by status rank then label.
+
+### Selection, jumping, pins, rename, close
+
+- **Selection**: tracked by row identity rather than a bare list index, so
+  async loads of pins, repos or machines that reorder rows keep your place.
+  On open (and after clearing a query) it selects your current context: the
+  focused agent in the active space, else the active tab's focused agent or
+  first agent if the tab has agents, else the active tab, else the active
+  space. If that context row is hidden inside a collapsed repo group, it
+  falls back to the active space row, else the first selectable row. Typing a
+  query selects the top result; clearing the query returns to the active
+  destination.
+- **Navigation**: `↑`/`↓` move selection by one and wrap modulo selectable
+  count (headers/dividers are never selectable). `move` reveals the row and
+  clears notes. `j`/`k` are normal filter characters, not navigation.
+  `Enter` on a repo row folds/unfolds it; on a space/tab/agent destination
+  jumps. Mouse hover sets `hover` background. Clicking a row jumps (or folds
+  a repo, or toggles fold on a space's chevron); while renaming, row clicks
+  are ignored (and ignored for 150 ms after a rename-blur cancel).
+- **Jumping**: records destination key at the front of recents (de-duped,
+  capped at 12 history entries), awaits saving `jump.json` to disk, then
+  closes the overlay and runs `space.select {id}` (space), `tab.select {id}`
+  (tab) or `agent.focus {terminal: address}` (agent).
+- **Pins (`Ctrl+P`)**:
+  - **Spaces mode**: toggles a jump slot pin in `jump.json`. New pins take the
+    lowest free slot 1–9; existing keep their slot; unpin frees it. All 9 full
+    shows a note and does not save. `1`–`9` typed on an empty prompt (Spaces
+    mode only) immediately jumps to that pin slot if it resolves (clearing
+    input and suppressing the resulting change event first); if no pin
+    resolves for that digit, it types normally as filter text.
+  - **Agents mode**: toggles **Herdr's native agent pin** via
+    `terminal.pin {terminal, pinned}`, synced across Herdr clients and shared
+    with Herdr's `agents` sidebar — never writes `jump.json`. Shows
+    `Agent pinned` / `Agent unpinned` and updates the pin icon. `1`–`9` always
+    type into the filter in Agents mode (never slot-jump).
+- **Persistence (`jump.json` in Herdr's app home)**:
+  `{"pins":[{"slot":1,"key":"space:<id>","kind":"space","label":"…"}],"recents":["space:<id>"]}`
+  with destination keys `space:<space id>`, `tab:<tab id>`, `agent:<agent address>`.
+  On load: keeps the first pin per valid integer slot 1–9 and per key; filters
+  recents to unique strings capped at 12. Invalid/missing file starts empty.
+  Saves serialize through one module-level promise queue and use
+  compare-and-swap `writeTextFile(path, text, oldText)` with up to 3 attempts
+  on conflict. If saving fails after retries, shows `Could not save jump.json`
+  and keeps picker open when toggling pins.
+- **Inline rename (`Ctrl+R`)**:
+  - Target: `space` row edits the space (`s.name`); `tab` row edits the tab
+    (`tab.name`); `agent` row edits its containing tab (`dest.agent.tab`).
+    Repo or non-destination rows show `Select a space, tab or agent to rename`.
+  - Pre-fill is the current name with cursor at the very end, nothing selected
+    (cursor moves after focus and value set), so typing appends naturally.
+  - `Enter` or `Tab` saves: trimmed text runs `space.rename {id, name}` or
+    `tab.rename {id, name}` (empty string passes `name: ""`, resetting to
+    Herdr's folder/number default). Unchanged text sends no command. Picker
+    stays open, selection stays on the row (keys are id-based), note shown,
+    focus returns to prompt input 16 ms later.
+  - `Ctrl+R` again cancels (no rename, focus returns to prompt). Clicking
+    outside the inline input blurs it and cancels the editor without jumping.
+  - **`Escape` caveat**: Herdr closes popups on `Escape` at host level, so
+    `Escape` closes the whole picker even while inline renaming (footer warns
+    `Esc closes picker`). Normal `Escape` in the picker always closes jump.
+- **Close tab (`Ctrl+D`)**: on a tab or agent row runs
+  `tab.close {id, confirmed: true}` and keeps the picker open, refocusing the
+  prompt after 150 ms. On a space row shows `Select a tab or agent to close its
+  tab`; on repo/header rows does nothing.
+
+### Preview and live snapshots
+
+- Metadata by selection type:
+  - Repo group: section `Repository`, repo name, count, list of up to 10 member
+    spaces with role/branch and status, then `Machine` row. No terminal
+    snapshot on repo rows.
+  - Space: section `Main checkout space` / `Worktree space` / `Space`, crumb,
+    status/active line, `Folder`, `Branch` (omitted when equal to label),
+    `Space` (when named differently inside a group), `Machine` (`s.machine` or
+    `This computer`), up to 8 `Tabs` with program and status, up to 8 `Agents`
+    with program and status, then terminal snapshot.
+  - Tab: section `Tab`, crumb, status/active line, `Space`, `Folder`, `Branch`,
+    `Machine`, `Panes` (joined pane program/mod names), then terminal snapshot.
+  - Agent: section `Agent`, label, `<status word> · <time> in state · active`
+    line, `Space`, `Machine`, `Program`, `Tab`, `Terminal` address, then
+    terminal snapshot.
+- **Terminal snapshot**: for agents use `agent.address`; for tabs the focused
+  or first terminal in that tab; for spaces the focused or first terminal of
+  the active tab (falling back to any terminal in the space).
+  Read via `terminalRows(terminal, start, 96)` from the end of retained history
+  (clamped to Herdr's 128-row API limit), stripping carriage returns and CSI
+  escape sequences and trimming trailing blank lines. Render up to 96 lines in
+  the theme monospace font (`settings().font_family`, fallback `JetBrains Mono`),
+  bottom-anchored (`justify_end`) inside a flex-1 clipped container so newest
+  output reaches the bottom padding. When `terminalRows` returns null (no
+  attached view), run `hc read <terminal> --lines 96` asynchronously via `hc()`
+  fallback (at most once per 700 ms, only one read in flight). Poll every
+  300 ms while open; re-render only when cleaned lines actually change, and
+  invalidate any slower in-flight fallback when an attached view answers.
+  In Agents mode, time-in-state durations refresh on a 20 s time-bucket tick
+  of that same 300 ms timer. There is no live terminal widget.
 
 ## Built from
 
-- `mods/jump/main.js` (~1550 lines, a `View` subclass), `mods/jump/mod.json`
-  and `keys.json` (`global.ctrl-shift-k` → `mod.open:jump`).
-- Imports: `View`, `div`, `svg` from `gpui-kit`; `v_flex`, `h_flex`,
+- **Package layout** (one mod folder plus root `keys.json` snippet; no
+  relative JS imports — one self-contained script):
+  - `mods/jump/main.js` (~1560 lines, single `View` subclass with section
+    banners; no `tsconfig` or `.d.ts` needed at runtime).
+  - `mods/jump/mod.json`:
+
+    ```json
+    {
+      "place": "none",
+      "title": "Jump",
+      "overlay": { "kind": "popup", "at": "top", "offset": 28, "width": 0.92, "height": 0.86, "frame": "none" }
+    }
+    ```
+
+  - Root `keys.json` snippet to **merge** into the person's `keys.json`
+    (do not overwrite their file; ask before replacing an existing key —
+    Herdr binds `ctrl-shift-k` to the shipped `picker` by default):
+
+    ```json
+    {
+      "global": {
+        "ctrl-shift-k": "mod.open:jump"
+      }
+    }
+    ```
+
+    `RECIPE.md` and `preview.png` stay out of `~/.config/herdr-app` on install.
+
+- **Imports**: `View`, `div`, `svg` from `gpui-kit`; `v_flex`, `h_flex`,
   `InputState`, `Input`, `ScrollHandle` from `gpui-base`; `spaces`, `panes`,
   `agents`, `run`, `props`, `closeOverlay`, `readTextFile`, `writeTextFile`,
   `appHome`, `home`, `exec`, `hc`, `checking`, `theme`, `settings`, `shared`,
-  `setShared`, `terminalRows` from `herdr`. Uses the global
-  `window.viewport_size()` with a check-mode fallback.
-- Repo/worktree grouping: for each space, read its first pane cwd (falling
-  back to `space.folder`), normalize backslashes, run
+  `setShared`, `terminalRows` from `herdr`. Also reads global
+  `window.viewport_size()` (wrapped in try/catch for check mode) and uses
+  `cx.timer.after`, `cx.timer.every`, `cx.spawn`, `cx.notify`,
+  `cx.focus_handle()`, `cx.stop_propagation()` on context objects and
+  `.track_focus(this.handle)` on the panel.
+- **Two `InputState` instances**: main search input created in `init` with
+  `on("change")` and `on("submit")` handlers; inline rename `InputState`
+  created in `init` with `on("submit")` and `on("blur")` handlers. Rows render
+  with `Input.new(state)`.
+- **Git repo/worktree grouping**: for each space, take the first pane with a
+  live cwd on any of its tabs (fallback `space.folder`), normalize `\` to
+  `/`, and run via `exec`:
   `git rev-parse --path-format=absolute --git-common-dir --show-toplevel`
-  with `cwd` and `{on: space.machine, timeout: 8_000}`. Treat the first two
-  non-empty lines as common dir and top. If the common dir ends in `/.git`,
-  strip those 5 chars; otherwise it is a bare repo path (typically
-  `<project>/.bare`). Repo name is the last path segment, or its parent for
-  `.bare`. Group key is `${machine}::${main}` so same-named repos on
-  different machines stay separate; the main checkout is the member whose
-  top equals the common path. Reload signature includes space id, folder,
-  live pane cwd and branch.
-- Terminal snapshots: `terminalRows`/`hc read`, as above.
-- Storage: `readTextFile(appHome() + "/jump.json")` in `init`;
-  `writeTextFile(path, text, old)` for saves, retried up to 3 times on a
-  stale read and serialized through one promise queue so rapid pin toggles
-  land in order. `jump` awaits that write before closing. Nothing else is
-  read or written.
-- Shared state/assets: `shared("space.colors")`/`setShared` keep the same
-  per-space colors as the sidebar and picker; `theme()` for colors;
-  `settings().font_family` for the snapshot; shipped `mods/workspace-chrome`
-  SVGs (`search.svg`, `branch.svg`, `terminal.svg`, `folder.svg`,
-  `monitor.svg`, `server.svg`, `pin.svg`, `chevron-down.svg`,
-  `chevron-right.svg`).
-- App commands: `space.select`, `tab.select`, `agent.focus`, `tab.close`,
-  `space.rename`, `tab.rename`, `terminal.pin`, plus overlay open/close.
-  Programs: `git rev-parse`, `hc machine ls --json`, `hc read`.
-- Disclosure: no network. Runs only the git and `hc` commands listed above;
-  reads/writes only `~/.config/herdr-app/jump.json`; references the shipped
-  `workspace-chrome` SVG icons and shared `space.colors`. No other mods,
-  files or art.
+  with `{ cwd: dir, on: s.machine, timeout: 8_000 }`. First non-empty stdout
+  line is git common dir, second is worktree top. Strip trailing `/.git`
+  (5 chars) when present; otherwise treat common dir as main path (bare
+  `.bare` repos). Group key is `${machine ?? ""}::${mainPath}` (so repos on
+  different machines never merge). Repo name is basename of main path, or
+  its parent basename when main path ends in `.bare`. Main checkout member is
+  the first whose top equals main path. Re-run grouping when a signature of
+  `space id : folder : live cwd : branch` for all spaces changes (checked in
+  `render`, skipped while a repo load is in flight).
+- **Shared state and assets**:
+  - Per-space colors read/written in Herdr's shared key `"space.colors"` via
+    `shared`/`setShared` — same palette as Herdr's sidebar and shipped
+    `picker` (palettes `ansi6`, `ansi3`, `ansi4`, `ansi5`, `ansi2`, `ansi1`,
+    assigned least-used color per non-`~` space; `~` space uses theme `dim`).
+  - Shipped `mods/workspace-chrome` SVGs only (no bundled images or fonts, no
+    third-party mod assets): `search.svg`, `branch.svg`, `terminal.svg`,
+    `folder.svg`, `monitor.svg`, `server.svg`, `pin.svg`, `chevron-down.svg`,
+    `chevron-right.svg`.
+- **Herdr commands called via `run`**: `space.select`, `tab.select`,
+  `agent.focus`, `tab.close`, `space.rename`, `tab.rename`, `terminal.pin`;
+  plus `closeOverlay(props().overlay)` from `herdr` in `close()`.
+  Keybinding invokes `mod.open:jump`. Programs invoked: `git` (via `exec`) and
+  `hc` (via `herdr`'s `hc()` helper: `hc machine ls --json`, `hc read`).
+- **Disclosure / footprint**: no network calls. Executes `git` locally or on
+  a remote machine (`on: space.machine`) to detect repos, and `hc machine ls`
+  / `hc read` to list machine states and read terminal output. Writes
+  `jump.json` in Herdr's app home (`appHome() + "/jump.json"`) and updates the
+  Herdr-managed `"space.colors"` shared key. Touches no other files, processes
+  or mods.
 
 ## Watch out
 
-- The input's `change` event fires once with an empty value on open. Guard
-  `if (val === this.query) return` before resetting selection or the initial
-  active-row choice is lost and the first repo row takes over.
-- The root key handler and the text input share the keyboard: while the
-  prompt is focused, typing goes to `InputState`, while ↑/↓, Escape and
-  ctrl shortcuts are caught on the panel's `on_key_down` path (the input
-  itself was observed to consume Escape, so the footer says close).
-- A single digit is only a pin shortcut while the prompt was empty. Use the
-  previous query value to decide, and suppress `change` while clearing the
-  input before jumping; otherwise the next keystroke can re-enter the digit.
-- Persist and `close()` cannot run back-to-back in one task: closing the
-  popup cancels its tasks. Await the save (which retries on expected-content
-  conflicts) and then close and issue the app command.
-- Selection is keyed, not indexed. Async `loadStore`, repo and machine
-  reads can re-order rows; `pendingSelectKey` holds an explicit target
-  through a mutation (pin toggle, repo/space fold), while `selKey` holds the
-  user's row across data refreshes. Row keys must be unique across every
-  visible section: the same destination appears in Pinned/Recent and the
-  Spaces tree, so shortcut rows use `pin:`/`recent:` prefixes (pins show
-  their slot there only; tree rows pass `pinSlot: null`). Reusing the bare
-  destination key makes `findIndex` resolve to the first duplicate and Down
-  bounces between rows after wrapping past the bottom.
-- Repo groups and spaces default to unfolded (`isExpanded` returns true
-  unless toggled; `isSpaceExpanded` is `!foldedSpaces.has(s.id)`). Repo
-  groups count all members (`g.spaces.length`); pins/recents are shortcuts
-  and never hide rows from the Spaces tree. `setGroupExpanded` and
-  `setSpaceExpanded` set `pendingSelectKey` to `repo:<g.key>` or
-  `space:<id>` and `reveal = true` so folding keeps focus on the parent row
-  rather than a vanished child. Machine headers are `rowType: "header"` with
-  `machineHeader: true` and a unique `header:machine:…` key, so `model()`'s
-  `rowType !== "header"` filter excludes them from `selectable` and they
-  never receive selection, Enter, click or `←`/`→`. `machineRecords` holds
-  `hc machine ls --json` records keyed by `name` (non-temporary) for the
-  status dot/label (no `this.machines` action list exists). `←`/`→` are
-  handled in `key()` only when
-  `this.query` is empty, so they never steal cursor movement in a filter.
-  Tree rows carry `depth`, `tree: true`, `hasKids`, `folded`, `badge`
-  (`"main"`/`"worktree"` or `null`) and `sub` (agent program only).
-  `rowShell` uses fixed `px(10)` and prepends `depth` guide elements
-  (`h_flex().w(10).h_full().flex_none().items_start().justify_center().child(
-  div().w(1).h_full().bg(`${t.foreground}24`))`) via `.children(guides)` so
-  child `.child(...)` calls append after the guides; flat rows have `tree`
-  unset and get zero guide slots. `#jump-list` has `gap(0)` (not `gap(2)`)
-  because 2 px list gaps slice continuous guide hairlines between rows. `addSpace(s,
-  depth)` and `addRepoGroup(g, depth)` pass depth down without building
-  connector strings. Keep `previewPane` helpers (`meta`, `statusLine`, `title`,
-  `dim`, `section`, `listLine`) declared at the top of `previewPane` outside
-  `else if (dest)` — a branch calling a block-scoped helper throws only when
-  that row type is selected (`This view cannot be rendered`), which
-  `herdr-app check` cannot catch.
-- `--path-format=absolute` needs git 2.31+. A bare repo's common dir does
-  not end in `/.git`, so do not require that suffix; only strip it when
-  present. Normalize Windows backslashes before comparisons and `~`
-  folding. A failed/unreachable remote git read just leaves that space
-  standalone.
-- Never move focus synchronously inside `on_key_down` for the same chord
-  (`ctrl+r`): changing focus mid-key-dispatch lets the keystroke be typed
-  into the newly focused input or re-enters handlers. `refocusPrompt` defers
-  `this.input.focus()` with `cx.timer.after(16, ...)` after `renaming` is
-  cleared, and `key()` handles `ctrl+r` in one place with a 150 ms
-  `renameToggleAt` debounce before the `this.renaming` guard.
-- `terminalRows` returns null without an attached view and reads are not
-  subscribed to output; fall back to `hc read` and poll with a timer
-  (`cx.timer.every(300, …)`, guarded by `checking()` so check mode has no
-  stranded timer). Only notify when the cleaned lines changed. Reading 96
-  rows (<=128) fills the full-height bottom-anchored preview; never request
-  more than 128.
-- The panel is drawn inside `frame: "none"`; use `window.viewport_size()`
-  (with try/catch for check mode, `panelSize()`) for the inner panel `w/h`
-  inside the centering `size_full()` wrapper rather than `size_full()` on
-  the panel itself — `size_full()` inside Herdr's `0.92` box fills the whole
-  92% container (huge on ultrawide) and native Herdr `frame` adds its own
-  ~10 px inner chrome ring. Keep one unified `t.background` surface inside,
-  `t.border` 1 px outer border and `shadow_2xl()` for elevation.
-- Parser/UI labels: unnamed worktrees show branch or folder basename;
-  unnamed numeric tabs show `<n> · <program>` so multiple tabs are
-  distinguishable; main checkout gets `main checkout` in fields/preview.
-- Checking mode reports no warnings: the 300 ms focus timer is only scheduled
-  outside `checking()`, and the ctrl+d refocus timer is only armed from a key
-  handler.
+- **Input change event on open**: `InputState` fires `change` once with `""`
+  on open. Keep `if (val === this.query) return;` at the top of `change` so it
+  doesn't wipe initial selection. When a digit `1`–`9` triggers a slot jump,
+  wrap `set_value("")` in `suppressChange = true … false` before calling
+  `jump` and clear `this.query`, otherwise the next typed character re-enters
+  the digit.
+- **Await saves before closing**: closing a popup cancels its tasks. Never run
+  `save` and `close()` back-to-back in one `cx.spawn` task without awaiting —
+  `jump` awaits `saveStoreText` (serialized queue + 3 CAS attempts), then
+  closes and issues `space.select`/`tab.select`/`agent.focus`.
+- **Unique row keys across sections**: `resolvedPins` mutates `pinSlot` onto
+  shared `dest` objects in `destMap`. If Pinned/Recent rows reused bare `dest.key`,
+  the same key would appear twice and `findIndex` would resolve `selKey` to
+  the first copy — Down would bounce between rows after wrapping past bottom.
+  Always give shortcut rows `pin:<slot>:<key>` / `recent:<key>` keys, and pass
+  `pinSlot: null` on Spaces tree rows, Agents dashboard rows (both browse and
+  agent search) and `agentDash` rendering so slot badges never replace status
+  glyphs there.
+- **Header rows and `selectable`**: filter selectable rows strictly with
+  `r.rowType !== "header"`. Machine labels must use `rowType: "header"` (with
+  `machineHeader: true` and a unique `header:machine:…` key) — never a
+  separate selectable row type — or they will be selectable and their preview
+  branch can fail. Only jumpable `dest` rows (`rowType === "dest"`) carry
+  `dest`; `previewPane` handles `repo` rows and `dest` rows (plus a safe
+  `Nothing selected` fallback), never a machine row.
+- **Hoist `previewPane` local helpers to the top**: keep `meta`, `statusLine`,
+  `title`, `dim`, `section`, `listLine` declared at the top of `previewPane`
+  outside `if/else` branches. A helper declared inside `else if (dest)` called
+  from another branch throws only when that row type is selected, showing
+  `This view cannot be rendered` — `herdr-app check` passes because the branch
+  isn't selected during check!
+- **Focus changes inside `on_key_down`**: never call `this.input.focus()`
+  synchronously inside the `ctrl+r` `key_down` handler — the in-flight `r`
+  keystroke can be typed into the newly focused prompt or handlers can re-enter
+  (observed as a ghost inline editor on the wrong row with `r` inside). Always
+  clear `this.renaming` and `cx.notify()` first, then defer prompt refocus via
+  `cx.timer.after(16, …)` guarded by `!this.closed && !this.renaming`. Handle
+  `ctrl+r` in one place in `key()` with a 150 ms `renameToggleAt` debounce
+  before the `this.renaming` guard, and clear `renaming` before calling
+  `input.focus()` in `commitRename` so `renameInput`'s `blur` handler (which
+  cancels an active editor) sees `renaming === null` and does nothing.
+- **Escape is host-owned on popups**: on Herdr `popup` overlays, pressing
+  `Escape` never reaches mod `on_key_down` or `on_key_up` — host intercepts it,
+  blurs the focused input and closes the overlay even when bubble handlers call
+  `cx.stop_propagation()`. Do not try two-stage `Esc` (`Esc` never reaches the
+  mod) and do not advertise `Esc` as inline-rename cancel — use `Ctrl+R` (and
+  click-outside blur cancel) while keeping `Esc closes picker` in the inline
+  footer.
+- **Guide hairlines must be alpha and span `gap(0)`**: solid `t.raised` or
+  `t.border` bars are darker than `t.hover`/`t.selected` and turn into dark
+  trenches on hovered/selected rows; use 14%-alpha foreground
+  `` `${t.foreground}24` `` (works on both dark and light themes). Use `gap(0)`
+  on the list and `h_full()` bars so lines join without being overdrawn by
+  neighbor backgrounds or leaving 2 px gaps. Render guide elements with
+  `.children(guides)` inside `rowShell` before chaining `.child(...)` so later
+  children append after guides.
+- **Unified surface and panel sizing**: draw all regions on one `t.background`
+  surface with `t.border` hairlines and `shadow_2xl()` elevation (unselected
+  `rowShell` left 2 px border must be `t.background`, not `t.popover`, or every
+  row gets a faint dark left stripe). With `frame: "none"`, Herdr's container
+  is still 92% wide; put `w(size.w).h(size.h)` from `panelSize()` on the panel
+  inside a `size_full()` `justify_center()` wrapper so the 1600 px cap centers
+  on ultrawide monitors (setting panel `size_full()` stretches it to the whole
+  92% box).
+- **Git edge cases**: `--path-format=absolute` needs git 2.31+. Do not require
+  common dir to end in `/.git` (bare repos, e.g. `.bare`, don't). Normalize
+  backslashes before comparing paths or stripping `~`. A failed or timed-out
+  remote/local git read simply leaves that space ungrouped (`lone:<id>`).
+  Spaces are treated as `lone` until repo load finishes (`repoReady`); once
+  grouping resolves, `selKey` keeps the selected destination selected across
+  regrouping (shortcut keys are keyed by space/tab/agent id, which don't change).
+- **Check-mode cleanliness**: `herdr-app check` reports warnings if mod init
+  starts host calls or timers that misbehave in check mode. Keep the initial
+  `300 ms` focus timer, the `300 ms` snapshot poll, `loadStore`, `loadMachines`
+  and `loadRepos` all inside `if (!checking())` in `init`. The `Ctrl+D` 150 ms
+  refocus timer and `pollSnapshot`'s `checking()` early return ensure no
+  timer callbacks or refocus run in check mode.
+
+## Done when
+
+All of these pass on a clean install (copy `mods/jump` into a mods folder,
+merge `keys.json` with consent, then run from there):
+
+1. **Static and check-mode validation**:
+   - `herdr-app check <dir>/mods/jump` exits `0` and prints `check passed` with
+     no warnings — also when tested on a fresh copy containing **only**
+     `main.js` and `mod.json` in an empty `HERDR_APP_HOME` (with shipped
+     `mods/workspace-chrome` present), proving no dependence on editor files,
+     `jump.json` or prior `space.colors`.
+   - `node --input-type=module --check < mods/jump/main.js` passes syntax check.
+   - `mod.json` and `keys.json` parse as JSON and match the exact objects in
+     **Built from**; every `mods/workspace-chrome/*.svg` path referenced in
+     `main.js` (plus `monitor.svg`, `server.svg`, `chevron-down.svg`,
+     `chevron-right.svg` from dynamic templates) exists under shipped
+     `mods/workspace-chrome/`.
+2. **Open and close**: run `herdr-app do mod.open --name jump` (with focus on
+   Herdr). Within 1.5 s `herdr-app status` lists `"jump"` in `overlays` and
+   `errors: []`. Sending `Escape` closes it (`overlays: []`). Pressing the
+   merged shortcut (`Ctrl+Shift+K` if assigned) opens it too.
+3. **Spaces tree and keyed selection**: open with an empty prompt. No `Actions`
+   section or `New space`/`New tab` rows appear anywhere (browse or search).
+   Press `↓` 24 times through the bottom wrap-around: highlight advances row
+   by row and never bounces between a Recent/Pinned shortcut and its duplicate
+   tree row. `↑` wraps upward. Section headers and machine labels never receive
+   the selected highlight.
+4. **Folding and tree search**: with an empty prompt on a space row with tabs,
+   `←` hides its tabs/agents and shows `chevron-right` while keeping selection
+   on that space; `→` restores them. `←`/`→` on `Pinned` rows do nothing.
+   Typing `space` shows only destinations (`results / total` total = destination
+   count, never including actions).
+5. **Mode switch and Agents dashboard**: `Tab` switches to Agents mode
+   (`Agents` segment active, footer shows `↵ focus` and `⇥ spaces`); `Tab`
+   again returns to Spaces mode with prompt input still focused. With two or
+   more agents in different statuses, rows appear under priority headers in
+   `Needs you` → `Done` → `Working` → `Idle` order. Typing a query in Agents
+   mode matches agents only. Machine labels (when remote spaces exist) are
+   skipped by `↑`/`↓`.
+6. **Inline rename without closing**: select a tab row (or search for it and
+   select it), press `Ctrl+R` — an inline accent-bordered input appears inside
+   that row, overlay `"jump"` stays open, current name remains with cursor at
+   end. Press `Ctrl+R` again — inline input disappears, overlay stays open,
+   tab name unchanged and prompt input not polluted with `r`. Repeat and type
+   a new name, press `Enter` — row label updates to the new name and overlay
+   stays open. Restore original name (or clear input and press `Tab`/`Enter`
+   to reset to default number/folder name) and verify via `herdr-app ls`.
+7. **Mode-aware pinning**: in Spaces mode press `Ctrl+P` on a destination —
+   `jump.json` in Herdr app home contains that entry at a free slot 1–9. In
+   Agents mode press `Ctrl+P` on an agent — Herdr's `a.pinned` for that agent
+   toggles (pin icon shown in Agents view) and `jump.json` is unchanged.
+   Restore any pins changed during testing.

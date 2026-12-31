@@ -1,6 +1,9 @@
-// Jump: a Telescope-style switcher for spaces, worktrees, tabs and agents.
-// Type to fuzzy-filter, arrows to move, Enter to jump. Pins live on 1-9 and
-// recents fill the empty prompt; a preview pane shows context and terminal text.
+// Jump: a Telescope-style switcher and agent dashboard for Herdr.
+// Two modes toggled by Tab or the prompt-bar switch: Spaces (pinned/recents/tree
+// search across spaces, worktrees, tabs and agents) and Agents (priority-sorted
+// agent dashboard). Enter jumps, Ctrl+R renames inline without closing, pins
+// persist in jump.json (slot pins) or Herdr's native agent pins (Agents view).
+// Preview shows metadata plus a live text snapshot of the target terminal.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
@@ -323,6 +326,7 @@ export default class Jump extends View {
     closeOverlay(props().overlay);
   }
 
+  // ---- persistence and store (jump.json) ----
   async loadStore(cx) {
     try {
       const text = await readTextFile(appHome() + "/" + STORE_FILE);
@@ -380,6 +384,7 @@ export default class Jump extends View {
     });
   }
 
+  // ---- git repo/worktree grouping and machine/fold state ----
   repoSig() {
     const allPanes = panes();
     return spaces().map((s) => {
@@ -456,6 +461,7 @@ export default class Jump extends View {
     return { connected: state === "connected", state, label: state === "connected" ? "" : state.replace(/_/g, " ") };
   }
 
+  // ---- destination building and row computation ----
   destMap() {
     return new Map(this.destinations().dests.map((d) => [d.key, d]));
   }
@@ -627,7 +633,7 @@ export default class Jump extends View {
 
     const destRow = (dest, extra = {}) => ({
       key: dest.key, rowType: "dest", dest, pinSlot: dest.pinSlot ?? null,
-      depth: 0, prefix: "", ...extra,
+      depth: 0, ...extra,
     });
     const header = (label, n) => ({ key: `header:${n}:${label}`, rowType: "header", label });
 
@@ -718,11 +724,10 @@ export default class Jump extends View {
       const addSpace = (s, depth) => {
         const d = destMap.get(`space:${s.id}`);
         if (!d) return;
-        const role = !d.grouped ? "space" : d.main ? "main" : "worktree";
         const hasKids = (tabsBySpace.get(s.id) ?? []).length > 0;
         const expanded = this.isSpaceExpanded(s);
         spaceRows.push(destRow(d, {
-          depth, pinSlot: null, badge: d.grouped ? role : null, role, tree: true,
+          depth, pinSlot: null, badge: d.grouped ? (d.main ? "main" : "worktree") : null, tree: true,
           hasKids, folded: hasKids && !expanded, sub: "",
         }));
         if (expanded) addTabs(s, depth + 1);
@@ -794,6 +799,7 @@ export default class Jump extends View {
     };
   }
 
+  // ---- selection model ----
   model() {
     const computed = this.computeRows();
     const selectable = computed.rows.filter((r) => r.rowType !== "header");
@@ -848,6 +854,7 @@ export default class Jump extends View {
     return row?.rowType === "dest" ? row.dest : null;
   }
 
+  // ---- navigation, activation, folding, pins, inline rename and close ----
   move(delta, cx) {
     const m = this.model();
     if (!m.selectable.length) return;
@@ -1077,6 +1084,7 @@ export default class Jump extends View {
     cx.notify();
   }
 
+  // ---- keyboard handling ----
   key(e, cx) {
     if (this.closed) return;
     const m = e.modifiers ?? {};
@@ -1111,6 +1119,7 @@ export default class Jump extends View {
     if (k === "escape") { cx.stop_propagation(); this.close(); return; }
   }
 
+  // ---- live terminal snapshots ----
   ensureSnapshot(dest, cx) {
     const key = dest?.key ?? null;
     const term = dest ? terminalForDest(dest) : null;
@@ -1350,6 +1359,7 @@ export default class Jump extends View {
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(value));
   }
 
+  // ---- preview pane and root render ----
   previewPane(t, m, width) {
     const row = m.selected;
     const dest = row?.rowType === "dest" ? row.dest : null;
@@ -1482,11 +1492,9 @@ export default class Jump extends View {
     this.ensureSnapshot(dest, cx);
 
     const kids = [];
-    const kidIndex = new Map();
     let selectedKid = -1;
     m.rows.forEach((row, i) => {
       const sel = m.selected && row.key === m.selected.key && row.rowType !== "header";
-      kidIndex.set(row.key, kids.length);
       if (sel) selectedKid = kids.length;
       if (row.rowType === "header") kids.push(row.machineHeader ? this.machineHeaderEl(t, row, i > 0 && m.rows[i - 1].rowType !== "header") : this.headerRowEl(t, row));
       else if (row.rowType === "repo") kids.push(this.repoRowEl(t, row, sel, cx));
