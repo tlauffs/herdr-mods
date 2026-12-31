@@ -111,10 +111,13 @@ same.
 - **Preview**: metadata for the selected row — repo name/count/checkouts,
   action description, space/worktree/tab/agent fields, space tabs/agents
   lists, machine, terminal address, folder, branch, panes. Below a divider
-  it shows terminal text: `terminalRows(terminal, start, 60)` from the end
+  it shows terminal text: `terminalRows(terminal, start, 96)` from the end
   of retained history (clamped to the API's 128-row limit), stripping CSI
-  escapes and rendering up to 26 lines in the theme font; if no attached
-  view returns rows, `hc read <terminal> --lines 40` runs asynchronously.
+  escapes and rendering up to `SNAP_LINES` (96) lines in the theme font.
+  The snapshot container is `flex_1` with `justify_end()` so the newest
+  lines sit at the bottom and fill the preview down to the bottom padding;
+  if no attached view returns rows, `hc read <terminal> --lines 96` runs
+  asynchronously.
   Snapshots refresh on selection changes and live every 300 ms while the
   picker is open (a `cx.timer.every` poll; attached-view reads are
   synchronous and only trigger a re-render when lines change, otherwise the
@@ -206,8 +209,9 @@ same.
 - `terminalRows` returns null without an attached view and reads are not
   subscribed to output; fall back to `hc read` and poll with a timer
   (`cx.timer.every(300, …)`, guarded by `checking()` so check mode has no
-  stranded timer). Only notify when the cleaned lines changed. Reading 60
-  rows is enough for the 26-line preview; never request more than 128.
+  stranded timer). Only notify when the cleaned lines changed. Reading 96
+  rows (<=128) fills the full-height bottom-anchored preview; never request
+  more than 128.
 - The panel is drawn inside `frame: "none"`; use `window.viewport_size()`
   (with try/catch for check mode) rather than Herdr chrome so the preview
   and list fit. Keep the popup border/background in the mod itself.

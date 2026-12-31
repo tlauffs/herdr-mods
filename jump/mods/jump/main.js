@@ -20,6 +20,7 @@ const MAX_RECENTS = 6;
 const RECENT_HISTORY = 12;
 const SNAP_POLL_MS = 300;
 const SNAP_FALLBACK_MS = 700;
+const SNAP_LINES = 96;
 
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const WORDS = { working: "working", blocked: "needs you", done: "finished", idle: "idle" };
@@ -165,7 +166,7 @@ function terminalSnapshot(term) {
   try {
     const meta = terminalRows(term, 0, 1);
     if (!meta || typeof meta.total !== "number") return null;
-    const count = 60;
+    const count = SNAP_LINES;
     const start = Math.max(0, meta.total - count);
     const res = terminalRows(term, start, count);
     if (!res || !Array.isArray(res.rows)) return null;
@@ -923,7 +924,7 @@ export default class Jump extends View {
     cx.spawn(async (cx) => {
       let lines = [];
       try {
-        const r = await hc(["read", term, "--lines", "40"]);
+        const r = await hc(["read", term, "--lines", String(SNAP_LINES)]);
         if (r.code === 0) lines = cleanLines((r.stdout ?? "").split("\n"));
       } catch { /* no output */ }
       this.snapBusy = false;
@@ -1161,8 +1162,8 @@ export default class Jump extends View {
       if (snap.key === dest.key && snap.loading) {
         children.push(dim("Loading output…"));
       } else if (snap.key === dest.key && snap.lines.length) {
-        const lines = snap.lines.slice(-26);
-        children.push(v_flex().flex_1().min_h(0).overflow_hidden().gap(0)
+        const lines = snap.lines.slice(-SNAP_LINES);
+        children.push(v_flex().flex_1().min_h(0).overflow_hidden().gap(0).justify_end()
           .font_family(settings().font_family ?? "JetBrains Mono").text_size(10.5)
           .children(lines.map((line) => div().flex_none().truncate().whitespace_nowrap().text_color(t.muted).child(line || " "))));
       } else {
