@@ -422,7 +422,7 @@ export default class Jump extends View {
 
   isExpanded(group) {
     if (this.toggled.has(group.key)) return this.toggled.get(group.key);
-    return group.spaces.some((s) => s.active);
+    return true;
   }
 
   destMap() {
@@ -445,7 +445,6 @@ export default class Jump extends View {
     const allSpaces = spaces();
     const allPanes = panes();
     const allAgents = agents();
-    const agentTabs = new Set(allAgents.map((a) => a.tab));
     const groups = this.groups();
     const dests = [];
     const dupNames = new Map();
@@ -495,7 +494,6 @@ export default class Jump extends View {
         dests.push(sd);
         const spaceCrumb = sd.crumb;
         for (const tab of s.tabs ?? []) {
-          if (agentTabs.has(tab.id)) continue;
           const mine = allPanes.filter((p) => p.tab === tab.id);
           const whoList = [...new Set(mine.map((p) => p.mod ?? p.program?.name ?? "shell"))];
           const who = whoList.join(" · ");
@@ -605,7 +603,10 @@ export default class Jump extends View {
     const pinKeys = new Set(pins.map((p) => p.dest.key));
     const query = this.query.trim();
 
-    const destRow = (dest) => ({ key: dest.key, rowType: "dest", dest, pinSlot: dest.pinSlot ?? null });
+    const destRow = (dest, extra = {}) => ({
+      key: dest.key, rowType: "dest", dest, pinSlot: dest.pinSlot ?? null,
+      depth: 0, prefix: "", ...extra,
+    });
     const actionRow = (action) => ({ key: action.key, rowType: "action", action });
     const header = (label, n) => ({ key: `header:${n}:${label}`, rowType: "header", label });
 
@@ -630,26 +631,65 @@ export default class Jump extends View {
         rows.push(header("Recent", headerN++));
         for (const d of recents) rows.push(destRow(d));
       }
-      const hidden = new Set([...pinKeys, ...recents.map((d) => d.key)]);
+
+      const tabsBySpace = new Map();
+      const agentsByTab = new Map();
+      for (const d of data.dests) {
+        if (d.kind === "tab") {
+          const list = tabsBySpace.get(d.s.id);
+          if (list) list.push(d); else tabsBySpace.set(d.s.id, [d]);
+        } else if (d.kind === "agent") {
+          const list = agentsByTab.get(d.agent.tab);
+          if (list) list.push(d); else agentsByTab.set(d.agent.tab, [d]);
+        }
+      }
+
       const spaceRows = [];
-      let spaceHeaderN = 0;
-      for (const g of data.groups) {
-        const visible = g.spaces.filter((s) => {
-          const d = destMap.get(`space:${s.id}`);
-          return d && !hidden.has(d.key);
+      const addTabs = (s, tabDepth, base) => {
+        const tabs = tabsBySpace.get(s.id) ?? [];
+        tabs.forEach((d, i) => {
+          const last = i === tabs.length - 1;
+          const prefix = base + (last ? "└─ " : "├─ ");
+          spaceRows.push(destRow(d, { depth: tabDepth, prefix, sub: "", tree: true }));
+          const tabBase = base + (last ? "   " : "│  ");
+          const ags = agentsByTab.get(d.tab.id) ?? [];
+          ags.forEach((a, j) => {
+            const aLast = j === ags.length - 1;
+            const prog = a.agent.program?.name ?? a.agent.app ?? "";
+            const sub = prog && !a.label.toLowerCase().includes(prog.toLowerCase()) ? prog : "";
+            spaceRows.push(destRow(a, {
+              depth: tabDepth + 1,
+              prefix: tabBase + (aLast ? "└─ " : "├─ "),
+              sub, tree: true,
+            }));
+          });
         });
-        if (!visible.length) continue;
+      };
+      const addSpace = (s, depth, prefix, base, last) => {
+        const d = destMap.get(`space:${s.id}`);
+        if (!d) return;
+        const role = !d.grouped ? "space" : d.main ? "main" : "worktree";
+        spaceRows.push(destRow(d, {
+          depth, prefix, badge: role, role, tree: true,
+          sub: depth === 0 ? d.sub : (s.machine ? s.machine : ""),
+        }));
+        addTabs(s, depth + 1, depth === 0 ? "" : base + (last ? "   " : "│  "));
+      };
+      for (const g of data.groups) {
         if (g.spaces.length > 1) {
           const expanded = this.isExpanded(g);
           spaceRows.push({
             key: `repo:${g.key}`, rowType: "repo", g,
-            label: g.name, count: visible.length, expanded,
-            active: visible.some((s) => s.active),
+            label: g.name, count: g.spaces.length, expanded,
+            active: g.spaces.some((s) => s.active),
+            depth: 0, prefix: "",
           });
-          if (expanded) for (const s of visible) spaceRows.push(destRow(destMap.get(`space:${s.id}`)));
+          if (expanded) g.spaces.forEach((s, i) => {
+            const last = i === g.spaces.length - 1;
+            addSpace(s, 1, last ? "└─ " : "├─ ", "", last);
+          });
         } else {
-          const d = destMap.get(`space:${visible[0].id}`);
-          if (d) spaceRows.push(destRow(d));
+          addSpace(g.spaces[0], 0, "", "", true);
         }
       }
       if (spaceRows.length) {
@@ -701,8 +741,8 @@ export default class Jump extends View {
     if (at < 0) {
       const active = this.activeKey();
       at = active ? selectable.findIndex((r) => r.key === active) : -1;
-      // The browse view lists spaces, not tabs or agents, so fall back to the
-      // active space when the exact active destination is not a row here.
+      // If the active destination's repo is collapsed, fall back to the
+      // active space row when it is still visible.
       if (at < 0) {
         const activeSpace = spaces().find((s) => s.active);
         if (activeSpace) at = selectable.findIndex((r) => r.key === `space:${activeSpace.id}`);
@@ -948,27 +988,50 @@ export default class Jump extends View {
       lead = h_flex().w(18).h(18).flex_none().rounded(5).bg(t.raised).border_1().border_color(selected ? t.accent : t.border)
         .items_center().justify_center().text_size(10.5).font_semibold().text_color(t.accent).child(String(row.pinSlot));
     } else if (d.kind === "space") {
-      lead = this.spaceAvatarEl(t, d.s);
+      if (d.grouped && !d.main) {
+        lead = h_flex().w(18).flex_none().justify_center()
+          .child(svg("mods/workspace-chrome/branch.svg").size(14).flex_none().text_color(spaceColor(t, d.s)));
+      } else {
+        lead = this.spaceAvatarEl(t, d.s);
+      }
     } else if (d.kind === "agent") {
       lead = this.statusGlyph(t, d.status);
+    } else if (d.kind === "tab") {
+      lead = h_flex().w(18).flex_none().justify_center().text_color(t.dim)
+        .child(svg("mods/workspace-chrome/terminal.svg").size(13).flex_none());
     } else {
       lead = h_flex().w(18).flex_none().justify_center().text_color(t.dim).child("▭");
     }
     const trailStatus = d.kind === "space" || d.kind === "tab" ? d.status : null;
+    const sub = row.sub !== undefined ? row.sub : d.sub;
+    const badge = row.badge;
     return this.rowShell(t, row, selected, (r, cx2) => this.activateRow(r, cx2))
+      .when(Boolean(row.prefix), (el) => el.child(
+        div().flex_none().whitespace_nowrap().font_family(settings().font_family ?? "JetBrains Mono")
+          .text_size(11).text_color(t.dim).child(row.prefix.replace(/ /g, "\u00a0"))
+      ))
       .child(lead)
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).when(d.active || selected, (el) => el.font_semibold()).child(d.label))
-      .when(!!d.sub, (el) => el.child(div().flex_none().max_w("48%").truncate().text_size(11).text_color(t.dim).child(d.sub)))
+      .when(Boolean(badge), (el) => el.child(
+        h_flex().flex_none().px(5).py(1).rounded(4).bg(t.raised).items_center().justify_center()
+          .text_size(9.5).font_semibold()
+          .text_color(badge === "worktree" ? t.accent : badge === "main" ? t.muted : t.dim)
+          .child(badge)
+      ))
+      .when(!!sub, (el) => el.child(div().flex_none().max_w("36%").truncate().text_size(11).text_color(t.dim).child(sub)))
       .when(d.active, (el) => el.child(div().w(5).h(5).flex_none().rounded(3).bg(t.accent)))
       .when(!!trailStatus, (el) => el.child(this.statusGlyph(t, trailStatus)));
   }
 
   repoRowEl(t, row, selected, cx) {
     return this.rowShell(t, row, selected, (r, cx2) => this.activateRow(r, cx2))
-      .child(h_flex().w(18).flex_none().justify_center().text_color(t.dim).child(row.expanded ? "▾" : "▸"))
+      .child(h_flex().w(14).flex_none().justify_center().text_color(t.muted)
+        .child(svg(`mods/workspace-chrome/chevron-${row.expanded ? "down" : "right"}.svg`).size(11).flex_none()))
+      .child(h_flex().w(18).flex_none().justify_center()
+        .child(svg("mods/workspace-chrome/folder.svg").size(14).flex_none().text_color(t.dim)))
       .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).child(row.label))
       .when(row.active, (el) => el.child(div().w(5).h(5).flex_none().rounded(3).bg(t.accent)))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child(`${row.count} space${row.count === 1 ? "" : "s"}`));
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(`repo · ${row.count} space${row.count === 1 ? "" : "s"}`));
   }
 
   actionRowEl(t, row, selected, cx) {
@@ -1013,7 +1076,10 @@ export default class Jump extends View {
       children.push(div().h(1).flex_none().bg(t.border).my(4));
       for (const s of g.spaces.slice(0, 10)) {
         const sd = m.destMap.get(`space:${s.id}`);
-        if (sd) children.push(listLine(sd.label, s.branch && s.branch !== sd.label ? s.branch : sd.folder, s.status));
+        if (!sd) continue;
+        const role = sd.main ? "main" : "worktree";
+        const detail = s.branch && s.branch.toLowerCase() !== sd.label.toLowerCase() ? `${role} · ${s.branch}` : role;
+        children.push(listLine(sd.label, detail, s.status));
       }
       if (g.spaces.length > 10) children.push(dim(`+${g.spaces.length - 10} more`, 11));
     } else if (row.rowType === "action") {
@@ -1148,9 +1214,10 @@ export default class Jump extends View {
         v_flex().id("jump-list").size_full().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).gap(2).children(kids)
       ));
 
+    const agentCount = agents().length;
     const countText = m.query
       ? `${m.resultCount ?? 0} / ${m.totalCount ?? 0}`
-      : `${spaces().length} spaces · ${agents().length} agents`;
+      : `${spaces().length} spaces · ${agentCount} agent${agentCount === 1 ? "" : "s"}`;
 
     const footer = this.note
       ? h_flex().flex_none().h(FOOT_H).px(12).gap(8).items_center().border_t_1().border_color(t.border).text_size(11).text_color(t.accent).child(this.note)

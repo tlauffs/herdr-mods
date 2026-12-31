@@ -23,7 +23,8 @@ popover background, 1 px border and theme text.
 - **Body**: a scrollable result list on the left and a preview pane on the
   right (50% of the panel width, 340–740 px). Rows are 30 px, section
   headers 26 px, selected row background with an accent left border (2 px),
-  no selection bar on headers.
+  no selection bar on headers. Browse renders Spaces as a tree with
+  monospace connectors, repo/space/terminal icons and role badges.
 - **Footer**, 34 px: `↑↓ move · ↵ jump · ^p pin · ^d close tab · esc close`,
   plus `1–9 pinned` when pins exist and the prompt is empty. Feedback notes
   replace the hints briefly: `Pinned · 1`, `Unpinned`, `Closed tab`, pin
@@ -34,20 +35,26 @@ Browse (empty prompt) has these sections in order:
 1. **Pinned** — resolved pins sorted by slot, each with a digit badge 1–9.
 2. **Recent** — up to six resolved recent destinations, newest first,
    excluding anything already pinned; duplicate/unresolved keys are skipped.
-3. **Spaces** — only spaces, never the full tab/agent dump. Worktree spaces
-   of one repo sit under a compact repo row (`▾ .dotfiles   2 spaces`); the
-   main checkout comes first, unnamed checkouts are labelled by branch
-   (falling back to folder basename), named ones keep their name. Repo rows
-   start expanded when any visible member is active and toggle on Enter or
-   click. Lone spaces are plain rows. Spaces already shown as Pinned/Recent
-   are hidden here; a repo group's count is its visible members.
+3. **Spaces** — the full tree of spaces, tabs and agents; pins/recents are
+   shortcuts and do not remove rows from this tree. Spaces are grouped by
+   git repo (`▾ repo · N spaces`); repo groups start unfolded by default and
+   toggle on Enter or click. Grouped spaces are indented under the repo:
+   the main checkout carries a `main` badge and an avatar, other checkouts
+   carry a `worktree` badge and branch icon. Lone/top-level spaces are root
+   rows with a `space` badge. Every space's tabs are nested under it
+   (terminal icon, tab label, active dot/status), including tabs that hold
+   agents; agents nest under their tab with status glyph, label and program
+   when it differs from the label. Monospace tree connectors (├─ / └─ / │)
+   and indentation show the hierarchy.
 4. **Actions** — `New tab` (active space), `New space` (this computer), and
    `New space on <machine>` for each connected, non-temporary machine.
 
-Typing switches to a flat search list: every destination and action scored
-against the query, sorted best-first, with no section headers or grouping.
-Arrow keys wrap. `Enter` on a repo row toggles it; on an action runs it; on
-a destination jumps and closes. Clicking a row does the same.
+Typing switches to a flat search list: every destination (all spaces, tabs
+and agents) and action scored against the query, sorted best-first, with no
+section headers or grouping. Arrow keys wrap across all selectable rows,
+including nested tabs and agents. `Enter` on a repo row toggles it; on an
+action runs it; on a destination jumps and closes. Clicking a row does the
+same.
 
 ## How it behaves
 
@@ -117,7 +124,7 @@ a destination jumps and closes. Clicking a row does the same.
 
 ## Built from
 
-- `mods/jump/main.js` (~1140 lines, a `View` subclass), `mods/jump/mod.json`
+- `mods/jump/main.js` (~1250 lines, a `View` subclass), `mods/jump/mod.json`
   and `keys.json` (`global.ctrl-shift-k` → `mod.open:jump`).
 - Imports: `View`, `div`, `svg` from `gpui-kit`; `v_flex`, `h_flex`,
   `InputState`, `Input`, `ScrollHandle` from `gpui-base`; `spaces`, `panes`,
@@ -144,15 +151,16 @@ a destination jumps and closes. Clicking a row does the same.
   read or written.
 - Shared state/assets: `shared("space.colors")`/`setShared` keep the same
   per-space colors as the sidebar and picker; `theme()` for colors;
-  `settings().font_family` for the snapshot; the shipped
-  `mods/workspace-chrome/search.svg` icon.
+  `settings().font_family` for the snapshot and tree connectors; shipped
+  `mods/workspace-chrome` SVGs (`search.svg`, `branch.svg`, `terminal.svg`,
+  `folder.svg`, `chevron-down.svg`, `chevron-right.svg`).
 - App commands: `space.select`, `tab.select`, `agent.focus`, `tab.close`,
   `tab.new`, `space.new`, plus overlay open/close. Programs: `git rev-parse`,
   `hc machine ls --json`, `hc read`.
 - Disclosure: no network. Runs only the git and `hc` commands listed above;
   reads/writes only `~/.config/herdr-app/jump.json`; references the shipped
-  `workspace-chrome/search.svg` asset and shared `space.colors`. No other
-  mods, files or art.
+  `workspace-chrome` SVG icons and shared `space.colors`. No other mods,
+  files or art.
 
 ## Watch out
 
@@ -173,8 +181,13 @@ a destination jumps and closes. Clicking a row does the same.
   reads can re-order rows; `pendingSelectKey` holds an explicit target
   through a mutation (pin toggle, repo fold), while `selKey` holds the
   user's row across data refreshes.
-- Repo rows count only visible members: pinned/recent spaces are removed
-  from Spaces. If every member is hidden the repo row disappears too.
+- Repo groups default to unfolded (`isExpanded` returns true unless the user
+  explicitly toggled that group this session) and count all members
+  (`g.spaces.length`); pins/recents are shortcuts and never hide rows from
+  the Spaces tree. Tree rows carry `prefix`/`badge`/`sub` display metadata,
+  while search/pin rows use flat destination fields. Prefix children must
+  use the ancestor continuation (`│  ` vs `   `) so tab/agent nesting lines
+  up under the last or non-last parent space.
 - `--path-format=absolute` needs git 2.31+. A bare repo's common dir does
   not end in `/.git`, so do not require that suffix; only strip it when
   present. Normalize Windows backslashes before comparisons and `~`
