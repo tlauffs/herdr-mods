@@ -1337,8 +1337,8 @@ export default class Jump extends View {
       .child(seg("agents", "Agents", agentList.length, needsYou > 0).tooltip(needsYou ? `${needsYou} agent${needsYou === 1 ? "" : "s"} need${needsYou === 1 ? "s" : ""} you` : "Show agents (Tab)"));
   }
 
-  headerRowEl(t, row, spaced) {
-    return v_flex().id(`jump-${row.key}`).w_full().flex_none().h(spaced ? HEAD_H + 10 : HEAD_H).px(10).pb(6).justify_end()
+  headerRowEl(t, row) {
+    return v_flex().id(`jump-${row.key}`).w_full().flex_none().h(HEAD_H + 10).px(10).pb(7).justify_end()
       .text_size(10.5).font_semibold().text_color(t.dim)
       .child(row.label.toUpperCase());
   }
@@ -1488,7 +1488,7 @@ export default class Jump extends View {
       const sel = m.selected && row.key === m.selected.key && row.rowType !== "header";
       kidIndex.set(row.key, kids.length);
       if (sel) selectedKid = kids.length;
-      if (row.rowType === "header") kids.push(row.machineHeader ? this.machineHeaderEl(t, row, i > 0) : this.headerRowEl(t, row, i > 0));
+      if (row.rowType === "header") kids.push(row.machineHeader ? this.machineHeaderEl(t, row, i > 0) : this.headerRowEl(t, row));
       else if (row.rowType === "repo") kids.push(this.repoRowEl(t, row, sel, cx));
       else kids.push(this.destRowEl(t, row, sel, cx));
     });
