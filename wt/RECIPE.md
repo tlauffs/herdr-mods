@@ -1,12 +1,10 @@
 # Worktree hub (`wt`)
 
 A keyboard-first hub over the git worktrees of the repository you are looking
-at, styled like `better-picker` (one `t.background` surface, `t.border` hairlines,
-unboxed inputs and accent-semibold key hints — no `t.popover` gray cards or boxed
-pills). It lists checkouts with open/dirty/locked/prunable badges, opens or jumps
-to them, creates new worktrees for you or for an agent (env files copied, setup
-run first, agent only after setup exits 0), re-runs setup on existing worktrees,
-and opens Herdr's own remove dialog and `git worktree prune`.
+at: it lists checkouts with open/dirty/locked/prunable badges, opens or jumps to
+them, creates worktrees for you or for an agent (env files copied, setup run
+first, agent only after setup exits 0), re-runs setup on existing worktrees, and
+removes or prunes them.
 
 ![Worktree hub — list, create form and setup terminal](preview.png)
 
