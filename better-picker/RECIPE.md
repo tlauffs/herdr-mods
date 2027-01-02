@@ -519,6 +519,15 @@ Sections in order (all optional sections hidden when empty):
   mod) and do not advertise `Esc` as inline-rename cancel — use `Ctrl+R` (and
   click-outside blur cancel) while keeping `Esc closes picker` in the inline
   footer.
+- **Tab must be bound in the keymap, not only `on_key_down`**: GPUI's focus
+  traversal consumes a bare `Tab` / `Shift+Tab` before the panel's `key()`
+  handler — it blurs the prompt `Input`, so subsequent typing stops working.
+  Bind both chords with `cx.bind_keys` under the panel's
+  `key_context("BetterPicker")` to the `better-picker.toggle-view` action and
+  handle that with `.on_action(...)` on the panel (`handleTab` commits an active
+  inline rename instead of toggling, then calls `cx.stop_propagation()`).
+  Register the bindings once per mod runtime in `init` only when `!checking()`;
+  keep the `key()` `tab` branches as fallback.
 - **Guide hairlines must be alpha and span `gap(0)`**: solid `t.raised` or
   `t.border` bars are darker than `t.hover`/`t.selected` and turn into dark
   trenches on hovered/selected rows; use 14%-alpha foreground
@@ -586,13 +595,14 @@ merge `keys.json` with consent, then run from there):
    nothing. Typing `space` (no create-intent token) shows only destinations,
    with no action rows and `results / total` equal to matching destinations /
    total destinations.
-5. **Mode switch and Agents dashboard**: `Tab` switches to Agents mode
-   (`Agents` segment active, footer shows `↵ focus` and `⇥ spaces`); `Tab`
-   again returns to Spaces mode with prompt input still focused. With two or
-   more agents in different statuses, rows appear under priority headers in
-   `Needs you` → `Done` → `Working` → `Idle` order. Typing a query in Agents
-   mode matches agents only. Machine labels (when remote spaces exist) are
-   skipped by `↑`/`↓`.
+5. **Mode switch and Agents dashboard**: `Tab` (and `Shift+Tab`) switches to
+   Agents mode (`Agents` segment active, footer shows `↵ focus` and `⇥ spaces`);
+   typing in the prompt still updates the query and never loses focus. `Tab`
+   again returns to Spaces mode with prompt input still focused and typed query
+   kept. With two or more agents in different statuses, rows appear under
+   priority headers in `Needs you` → `Done` → `Working` → `Idle` order. Typing a
+   query in Agents mode matches agents only. Machine labels (when remote spaces
+   exist) are skipped by `↑`/`↓`.
 6. **Inline rename without closing**: select a tab row (or search for it and
    select it), press `Ctrl+R` — an inline accent-bordered input appears inside
    that row, overlay `"better-picker"` stays open, current name remains with cursor at
