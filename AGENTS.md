@@ -106,9 +106,12 @@ herdr-app check <mod folder>   # must print "check passed" with zero warnings
   `gpui`/`herdr` functions (row sets, selection keys, `run` calls, render branches
   beyond initial selection — `check` only renders initial state).
 - If testing in a live Herdr window, use an **isolated** instance (own
-  `HERDR_APP_HOME`, `HC_SESSION`, `XDG_STATE_HOME` under `/tmp`, window moved to a
-  separate hidden workspace) and afterward stop that window and `hc server stop`
-  every `HC_SESSION` you started. Never create popups/spaces in the user's live
-  window unasked, or stop the user's `herdr-app` or default `herdr-core`.
+  `HERDR_APP_HOME`, `HC_SESSION`, `XDG_STATE_HOME` under `/tmp`) and tile its
+  window next to the user's live Herdr on the same visible workspace so the
+  user can still see their chat/work while you test. Never use a Hyprland
+  special workspace or fullscreen/covering placement for the test window.
+  Afterward stop that window and `hc server stop` every `HC_SESSION` you
+  started. Never create popups/spaces in the user's live window unasked, or
+  stop the user's `herdr-app` or default `herdr-core`.
 - Sanity checks: `herdr-app status` (`errors` should be `[]`), `herdr-app ls`,
   `herdr-app commands` (`herdr-app` drives the window, `hc` manages core terminals).
